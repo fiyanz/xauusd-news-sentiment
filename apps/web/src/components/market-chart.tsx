@@ -25,17 +25,13 @@ interface CandleItem {
   low: number;
   close: number;
   volume?: number;
-  /** True when the API flagged this bar as H1-derived rather than a real print. */
-  isEstimated?: boolean;
 }
 
-type ChartDataSource =
-  | "deriv-cfd"
-  | "csv-historical"
-  | "simulated"
-  | "real"
-  | "estimated"
-  | "unknown";
+/**
+ * Satu kosakata provenance dari kedua route (deriv-cfd/csv-historical/simulated).
+ * "unknown" hanya state awal UI sebelum response tiba — bukan label API.
+ */
+type ChartDataSource = "deriv-cfd" | "csv-historical" | "simulated" | "unknown";
 
 interface PredictionSnapshot {
   status: string;
@@ -69,10 +65,6 @@ function sourceLabel(source: ChartDataSource): string {
       return "CSV historis";
     case "simulated":
       return "Simulasi";
-    case "real":
-      return "Data nyata";
-    case "estimated":
-      return "Estimasi H1";
     default:
       return "Sumber tidak diketahui";
   }
@@ -83,13 +75,9 @@ function sourceTitle(source: ChartDataSource): string {
     case "deriv-cfd":
       return "Candle dari Deriv (CFD Gold/USD), bukan spot interbank.";
     case "csv-historical":
-      return "Berasal dari dataset historis CSV.";
+      return "Berasal dari dataset historis CSV (termasuk estimasi H1 untuk intraday).";
     case "simulated":
       return "Data sintetis — bukan harga pasar nyata.";
-    case "real":
-      return "Berasal dari dataset pasar nyata.";
-    case "estimated":
-      return "Data intraday nyata belum tersedia. Bar diturunkan dari H1 dan bukan cetakan pasar nyata.";
     default:
       return "API tidak melaporkan asal data.";
   }
@@ -99,10 +87,7 @@ function sourceTone(source: ChartDataSource): "emerald" | "amber" | "red" | "neu
   switch (source) {
     case "deriv-cfd":
     case "csv-historical":
-    case "real":
       return "emerald";
-    case "estimated":
-      return "amber";
     case "simulated":
       return "red";
     default:
@@ -140,9 +125,9 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const targetLineRef = useRef<ISeriesApi<"Line"> | null>(null);
 
-  // Pane volume hanya tampil bila ada volume ASLI. Deriv tidak menyediakan volume
-  // (semua 0); tanpa ini margin bawah 20% jadi dead space kosong + batang tick-volume
-  // stray yang menarik autoscale ke bawah dan terlihat seperti 'gep'/celah.
+  // Pane volume hanya tampil bila ada volume ASLI (Deriv semua 0; CSV historis ada).
+  // Volume = histogram OVERLAY di pane harga (mekanisme v4, tanpa createPane public);
+  // reserve area bawah 0.2 saat ada volume biar batang volume tidak menutup candle.
   function syncVolumePane(data: CandleItem[]) {
     const hasRealVolume = data.some((c) => (c.volume ?? 0) > 0);
     volumeSeriesRef.current?.applyOptions({ visible: hasRealVolume });
@@ -154,8 +139,8 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
   }
 
   const [isLoading, setIsLoading] = useState(true);
-  // Provenance of the candles currently on screen. `estimated` means the bars
-  // are H1-derived and must never be read as real intraday prints.
+  // Provenance candle di layar — satu kosakata API (deriv-cfd/csv-historical/
+  // simulated); "unknown" hanya state awal sebelum response tiba.
   const [dataSource, setDataSource] = useState<ChartDataSource>("unknown");
   const [prediction, setPrediction] = useState<PredictionSnapshot | null>(null);
   const predictionRef = useRef<PredictionSnapshot | null>(null);
@@ -254,7 +239,15 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
       priceFormat: {
         type: "volume",
       },
+      // Overlay di pane harga (priceScaleId ""): ini mekanisme volume standar
+      // lightweight-charts v4 — v4.2.3 TIDAK punya createPane/paneIndex di API
+      // public, jadi pane terpisah tak bisa dibuat stabil. Volume di-reserve
+      // area bawah lewat volumeScaleMargins (top 0.82) supaya tidak menutup candle.
       priceScaleId: "",
+      // Hide label last-value volume (badge biru "0" yang bocor ke axis harga)
+      // — volume overlay tak perlu label, cukup batangnya.
+      lastValueVisible: false,
+      priceLineVisible: false,
       // Autoscale robust: cap di persentil-90 volume non-nol supaya SATU spike
       // outlier (mis. volume CSV historis 35247) tidak menarik skala dan membuat
       // semua batang volume lain invisible (bug "volume cuma satu batang").
@@ -374,14 +367,14 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
           // hasMoreHistory=false permanen dan history tidak bisa di-load.
           let res = await fetch(`/api/market/xauusd-candles?tf=${timeframe}&limit=200&to=${earliestTs - 1}`, {
             cache: "no-store",
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(8000),
           }).catch(() => null);
 
           // 2. Fallback candle-cache bila API internal mati.
           if (!res || !res.ok) {
             res = await fetch(`/api/market/candles?tf=${timeframe}&limit=200&to=${earliestTs - 1}`, {
               cache: "no-store",
-              signal: AbortSignal.timeout(5000),
+              signal: AbortSignal.timeout(8000),
             }).catch(() => null);
           }
 
@@ -638,13 +631,13 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
       try {
         let res = await fetch("/api/market/macro-sentiment", {
           cache: "no-store",
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(8000),
         }).catch(() => null);
 
         if (!res || !res.ok) {
           res = await fetch("http://localhost:4000/api/v1/analytics/macro-sentiment/latest", {
             cache: "no-store",
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(8000),
           }).catch(() => null);
         }
 
@@ -678,16 +671,14 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
         //    Provenance jujur: deriv-cfd / csv-historical / simulated.
         let res = await fetch(`/api/market/xauusd-candles?tf=${timeframe}&limit=250`, {
           cache: "no-store",
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(8000),
         }).catch(() => null);
-        let usedCandleCache = false;
-
-        // 2. Fallback candle-cache (CSV/estimasi H1) bila API internal mati.
+        // 2. Fallback candle-cache (CSV lokal cepat, engine candle-repository)
+        //    bila API internal mati/timeout — provenance sama satu kosakata.
         if (!res || !res.ok) {
-          usedCandleCache = true;
           res = await fetch(`/api/market/candles?tf=${timeframe}&limit=250`, {
             cache: "no-store",
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(8000),
           }).catch(() => null);
         }
 
@@ -700,36 +691,20 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
             low: c.low,
             close: c.close,
             volume: c.volume,
-            isEstimated: c.isEstimated === true ? true : undefined,
           }));
 
-          // Provenance resolution, most authoritative first:
-          //   1. `source` reported by the API (candle-cache CandleSeriesResult).
-          //   2. the per-bar `isEstimated` flag — candle-cache's subdivideCandles
-          //      flags every H1-derived bar, so "any flagged bar" == estimate.
-          //   3. legacy top-level `isSimulated` -> simulated.
-          //   4. unflagged bars from this dataset are genuine prints -> real.
-          let reportedSource = json.source as ChartDataSource;
-          // candle-cache hanya berisi CSV historis (atau estimasi H1 darinya);
-          // label "real"-nya dipetakan ke "csv-historical" supaya jujur.
-          if (usedCandleCache && reportedSource === "real") {
-            reportedSource = "csv-historical";
-          }
+          // Satu kosakata provenance: kedua route melaporkan langsung
+          // deriv-cfd / csv-historical / simulated — tidak ada lagi
+          // terjemahan kosakata lama (real/estimated) di sini.
+          const reportedSource = json.source as ChartDataSource;
           if (
             reportedSource === "deriv-cfd" ||
             reportedSource === "csv-historical" ||
-            reportedSource === "simulated" ||
-            reportedSource === "real" ||
-            reportedSource === "estimated" ||
-            reportedSource === "unknown"
+            reportedSource === "simulated"
           ) {
             setDataSource(reportedSource);
-          } else if (candles.length > 0 && candles.some((c) => c.isEstimated === true)) {
-            setDataSource("estimated");
           } else if (json.isSimulated === true) {
             setDataSource("simulated");
-          } else if (candles.length > 0) {
-            setDataSource("real");
           }
         }
 
@@ -877,8 +852,8 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
     ]);
   };
 
-  // Provenance badge: always shown for intraday timeframes (where "real" vs
-  // "H1 estimate" matters), otherwise only when the API reports a source.
+  // Badge provenance: selalu tampil untuk intraday (di mana estimasi H1 vs
+  // CSV nyata penting), selain itu hanya bila API melaporkan source.
   const showSourceBadge =
     dataSource !== "unknown" || timeframe === "5m" || timeframe === "15m" || timeframe === "1m";
 

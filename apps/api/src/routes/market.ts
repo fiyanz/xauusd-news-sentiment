@@ -12,6 +12,16 @@ import type { Timeframe } from "@repo/types";
 import { COMPLIANCE_DISCLAIMER_FR10, TimeframeSchema } from "@repo/types";
 import { db, priceCandles, and, desc, eq, lte } from "@repo/database";
 
+/**
+ * Cache TTL pendek window candle: query TiDB remote ~4.6s, mepet timeout chart.
+ * Cache 30s membuat load chart berikutnya (refresh / switch timeframe) instan
+ * tanpa menunggu DB, sehingga chart reliably load Deriv live (bukan fallback CSV
+ * karena race timeout). Data tetap fresh: worker update tiap cycle + live SSE
+ * tick membarui candle berjalan. Kunci per (tf, limit, to).
+ */
+const candleCache = new Map<string, { at: number; payload: unknown }>();
+const CANDLE_CACHE_TTL_MS = 30_000;
+
 const marketRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fastify, { client }) => {
   fastify.get("/api/v1/market/xauusd/latest", async (_request, reply) => {
     const candles = await client.fetchXauusdCandles("15m", 5);
@@ -77,7 +87,15 @@ const marketRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fas
       const limit = Math.max(1, Math.min(Number(request.query.limit) || 300, 1000)); // capped at 1000 for high performance
       const to = request.query.to ? Number(request.query.to) : undefined;
 
-      return getCandles(tf as Timeframe, limit, to, { db: candleDbPort });
+      const key = `${tf}|${limit}|${to ?? "latest"}`;
+      const now = Date.now();
+      const hit = candleCache.get(key);
+      if (hit && now - hit.at < CANDLE_CACHE_TTL_MS) {
+        return hit.payload;
+      }
+      const payload = await getCandles(tf as Timeframe, limit, to, { db: candleDbPort });
+      candleCache.set(key, { at: now, payload });
+      return payload;
     }
   );
 };
