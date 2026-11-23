@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@repo/financial-clients": "workspace:*",
     "@repo/types": "workspace:*",
     "clsx": "^2.1.1",
     "lightweight-charts": "^4.2.1",

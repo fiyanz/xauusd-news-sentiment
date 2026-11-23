@@ -8,9 +8,10 @@ const CACHE_HEADERS = {
 };
 
 /**
- * Series XAUUSD. `5m`/`15m` memakai CSV intraday nyata bila tersedia, dan
- * fallback ke estimasi H1 yang ditandai `source: "estimated"` — tidak pernah
- * menampilkan estimasi sebagai data pasar.
+ * Series XAUUSD — adapter tipis di atas candle-repository (via candle-cache).
+ * Jalur CSV LOKAL langsung baca file (cepat), bukan proxy apps/api; provenance
+ * satu kosakata 'deriv-cfd' | 'csv-historical' | 'simulated'. Estimasi H1
+ * dilabeli 'csv-historical' — tidak pernah ditampilkan sebagai data pasar live.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
