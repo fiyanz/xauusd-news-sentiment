@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 
-import { sentimentDataPath } from "@/lib/paths";
+import { apiBaseUrl, sentimentDataPath } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
 
-const API_TIMEOUT_MS = 2000;
+const API_TIMEOUT_MS = 4000;
 const DISCLAIMER = "FR-10: Research Analytics Only • Non-Advisory";
 
 function getPredictionFilePath(): string | null {
@@ -25,9 +25,9 @@ function getPredictionFilePath(): string | null {
 }
 
 export async function GET() {
-  // 1. Try external API port 4000 first
+  // 1. Try external API first (via API_INTERNAL_URL in Docker, localhost:4000 in dev)
   try {
-    const apiRes = await fetch("http://localhost:4000/api/v1/analytics/macro-sentiment/latest", {
+    const apiRes = await fetch(`${apiBaseUrl()}/api/v1/analytics/macro-sentiment/latest`, {
       cache: "no-store",
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });

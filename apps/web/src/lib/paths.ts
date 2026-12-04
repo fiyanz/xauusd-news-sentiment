@@ -14,3 +14,10 @@ export function repoRoot(): string {
 export function sentimentDataPath(...segments: string[]): string {
   return path.resolve(repoRoot(), "services", "sentiment-analysis", ...segments);
 }
+
+/** URL base internal untuk server-side Next.js ke Fastify API. */
+export function apiBaseUrl(): string {
+  return (
+    process.env.API_INTERNAL_URL ?? `http://localhost:${process.env.PORT_API ?? "4000"}`
+  ).replace(/\/+$/, "");
+}

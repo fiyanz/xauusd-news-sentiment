@@ -3,17 +3,8 @@
 import React from "react";
 
 /**
- * dock-ui.tsx — satu bahasa desain untuk SEMUA tab dock.
- *
- * Ergonomi diadopsi dari terminal institusional (referensi Exness WebTerminal):
- *  - panel duduk langsung di ground warna, dipisah hairline + tone, BUKAN
- *    kartu rounded ber-border (anti-slop: tidak ada uniform card grid).
- *  - square edges (radius 0), satu hue ramp ex-*, mono untuk angka.
- *  - type-scale kontras: micro-label 10px uppercase vs display angka besar.
- *  - ritme spacing 8px: toolbar h-9, body p-4, row ~28-32px.
- *
- * Semua tab memakai primitif yang sama (TabToolbar / Section / DataRow / Stat)
- * sehingga framework/layout konsisten walau kontennya berbeda.
+ * dock-ui.tsx — primitif UI minimalis dan konsisten untuk panel analisis.
+ * Mengutamakan keterbacaan sentence-case, angka tabular, dan pemisah tipis.
  */
 
 export type Tone = "blue" | "red" | "yellow" | "muted" | "text";
@@ -27,14 +18,14 @@ export const toneText: Record<Tone, string> = {
 };
 
 export const toneBadge: Record<Tone, string> = {
-  blue: "border-ex-blue/40 text-ex-blue",
-  red: "border-ex-red/40 text-ex-red",
-  yellow: "border-ex-yellow/40 text-ex-yellow",
-  muted: "border-ex-border text-ex-muted",
-  text: "border-ex-border text-ex-text",
+  blue: "bg-ex-blue/10 text-ex-blue",
+  red: "bg-ex-red/10 text-ex-red",
+  yellow: "bg-ex-yellow/10 text-ex-yellow",
+  muted: "bg-white/[0.05] text-ex-muted",
+  text: "bg-white/[0.06] text-ex-text",
 };
 
-/** Micro-label: uppercase 10px ber-tracking, warna muted. Penanda seksi. */
+/** Label seksi natural (sentence-case, tanpa all-caps tracking berlebihan). */
 export function MicroLabel({
   children,
   className = "",
@@ -43,15 +34,13 @@ export function MicroLabel({
   className?: string;
 }) {
   return (
-    <span
-      className={`text-[10px] font-semibold uppercase tracking-[0.14em] text-ex-muted ${className}`}
-    >
+    <span className={`text-xs font-medium text-ex-muted ${className}`}>
       {children}
     </span>
   );
 }
 
-/** Badge persegi (radius 0) untuk provenance / status / impact. */
+/** Pill status lembut tanpa border kaku. */
 export function Badge({
   tone = "muted",
   title,
@@ -66,18 +55,14 @@ export function Badge({
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[9px] font-bold font-mono uppercase tracking-wider whitespace-nowrap ${toneBadge[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${toneBadge[tone]} ${className}`}
     >
       {children}
     </span>
   );
 }
 
-/**
- * Toolbar tab yang KONSISTEN untuk semua tab: tinggi h-9, px-4, hairline
- * bawah, judul micro-label di kiri + aksi di kanan. Inilah "shell" yang
- * menyamakan keempat tab.
- */
+/** Toolbar tab seragam: tinggi minimal 40px, pemisah tipis, judul jelas. */
 export function TabToolbar({
   title,
   meta,
@@ -88,9 +73,11 @@ export function TabToolbar({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="min-h-9 shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1 border-b border-ex-border bg-[#10151D]">
-      <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-        <MicroLabel className="text-ex-text whitespace-nowrap">{title}</MicroLabel>
+    <div className="min-h-10 shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-5 py-2 border-b border-ex-border bg-ex-surface/60">
+      <div className="flex flex-wrap items-center gap-3 min-w-0">
+        <span className="text-xs font-semibold text-ex-text whitespace-nowrap">
+          {title}
+        </span>
         {meta ? <div className="flex flex-wrap items-center gap-2 min-w-0">{meta}</div> : null}
       </div>
       {actions ? (
@@ -100,7 +87,7 @@ export function TabToolbar({
   );
 }
 
-/** Body tab: padding konsisten p-4, duduk di ground dock. */
+/** Body tab dengan ruang napas yang nyaman. */
 export function DockBody({
   children,
   className = "",
@@ -108,13 +95,10 @@ export function DockBody({
   children: React.ReactNode;
   className?: string;
 }) {
-  return <div className={`p-4 ${className}`}>{children}</div>;
+  return <div className={`p-5 ${className}`}>{children}</div>;
 }
 
-/**
- * Seksi ber-label. Dipisah hairline (border-t) + jarak konsisten, bukan
- * kartu. `first` menghilangkan divider atas untuk seksi pertama.
- */
+/** Seksi dengan pemisah garis tipis, tanpa kotak kartu bertumpuk. */
 export function Section({
   label,
   aside,
@@ -130,11 +114,11 @@ export function Section({
 }) {
   return (
     <section
-      className={`${first ? "" : "border-t border-ex-border mt-3 pt-3"} ${className}`}
+      className={`${first ? "" : "border-t border-ex-border mt-4 pt-4"} ${className}`}
     >
       {label ? (
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <MicroLabel>{label}</MicroLabel>
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <h3 className="text-xs font-semibold text-ex-text">{label}</h3>
           {aside ? <div className="flex items-center gap-2">{aside}</div> : null}
         </div>
       ) : null}
@@ -143,7 +127,7 @@ export function Section({
   );
 }
 
-/** Baris label→value rata kanan-kiri, angka mono. Ritme ~24px. */
+/** Baris label-nilai rapi dengan angka tabular. */
 export function DataRow({
   label,
   tone = "text",
@@ -156,11 +140,11 @@ export function DataRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-[3px] text-[11px] leading-tight">
+    <div className="flex items-baseline justify-between gap-4 py-1.5 text-xs border-b border-ex-border/40 last:border-b-0">
       <span className="text-ex-muted shrink-0">{label}</span>
       <span
-        className={`font-mono text-right min-w-0 break-words ${toneText[tone]} ${
-          bold ? "font-bold" : ""
+        className={`tabular-nums text-right min-w-0 break-words ${toneText[tone]} ${
+          bold ? "font-semibold" : "font-normal"
         }`}
       >
         {children}
@@ -169,7 +153,7 @@ export function DataRow({
   );
 }
 
-/** Display angka besar (type-scale kontras) + micro-label + sub. */
+/** Display metrik utama yang tenang dan jelas hierarkinya. */
 export function Stat({
   label,
   value,
@@ -191,14 +175,14 @@ export function Stat({
   }[size];
   return (
     <div className="min-w-0">
-      <MicroLabel>{label}</MicroLabel>
+      <div className="text-xs text-ex-muted">{label}</div>
       <div
-        className={`${sizeClass} font-black font-mono leading-none mt-1 ${toneText[tone]}`}
+        className={`${sizeClass} font-semibold tracking-tight tabular-nums leading-tight mt-1 ${toneText[tone]}`}
       >
         {value}
       </div>
       {sub ? (
-        <div className="text-[10px] font-mono text-ex-muted mt-1 leading-tight">
+        <div className="text-xs text-ex-muted mt-1.5 leading-snug tabular-nums">
           {sub}
         </div>
       ) : null}
@@ -206,21 +190,23 @@ export function Stat({
   );
 }
 
-/** Catatan kosong / data tidak tersedia — jujur, bukan angka fabrikasi. */
+/** Pesan kosong atau fallback jujur. */
 export function EmptyNote({ children }: { children: React.ReactNode }) {
   return (
-    <p className="text-[11px] text-ex-muted leading-snug italic">{children}</p>
+    <p className="text-xs text-ex-muted leading-relaxed">{children}</p>
   );
 }
 
-/** Catatan kaki micro untuk disclaimer / metodologi. */
+/** Catatan kaki ringkas untuk disclaimer atau metodologi. */
 export function Footnote({ children }: { children: React.ReactNode }) {
   return (
-    <p className="text-[9px] text-ex-muted leading-tight mt-2">{children}</p>
+    <p className="text-[11px] text-ex-muted/85 leading-relaxed mt-2.5">
+      {children}
+    </p>
   );
 }
 
-/** Tombol aksi persegi konsolidasi (radius 0), satu ramp. */
+/** Tombol aksi bersih dengan sudut halus. */
 export function ActionButton({
   onClick,
   disabled = false,
@@ -235,11 +221,11 @@ export function ActionButton({
   children: React.ReactNode;
 }) {
   const base =
-    "inline-flex items-center justify-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
+    "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
   const styles =
     variant === "primary"
-      ? "bg-ex-blue border-ex-blue text-white hover:bg-[#1e4bd8]"
-      : "bg-ex-panel border-ex-border text-ex-text hover:bg-[#253041]";
+      ? "bg-ex-blue text-white hover:bg-blue-500"
+      : "bg-ex-panel text-ex-text border border-ex-border hover:bg-[#222A3A]";
   return (
     <button
       type="button"
@@ -253,11 +239,7 @@ export function ActionButton({
   );
 }
 
-/**
- * Tag provenance data. Memetakan sumber ke satu hue ramp ex-*:
- *  real/deriv/csv -> blue, estimated -> yellow, simulated -> red, unknown -> muted.
- * Tidak pernah menyajikan data simulasi sebagai real.
- */
+/** Tag sumber data ringkas. */
 export function ProvenanceTag({
   source,
   isSimulated,
@@ -268,36 +250,36 @@ export function ProvenanceTag({
   const sim = isSimulated === true || source === "simulated";
   if (sim) {
     return (
-      <Badge tone="red" title="Data simulasi / placeholder — bukan cetakan pasar nyata.">
-        SIM
+      <Badge tone="muted" title="Jadwal rilis mendatang (data aktual belum terbit).">
+        Terjadwal
       </Badge>
     );
   }
   if (source === "estimated") {
     return (
-      <Badge tone="yellow" title="Bar diturunkan dari H1 — estimasi, bukan cetakan intraday nyata.">
-        EST
+      <Badge tone="yellow" title="Diturunkan dari data H1 (estimasi).">
+        Estimasi
       </Badge>
     );
   }
   if (source && source.startsWith("fred")) {
     return (
-      <Badge tone="blue" title="Berasal dari dataset FRED (CSV historis).">
+      <Badge tone="muted" title="Sumber resmi FRED.">
         FRED
       </Badge>
     );
   }
   if (source === "deriv-cfd") {
     return (
-      <Badge tone="blue" title="Candle dari Deriv (CFD Gold/USD).">
-        DERIV
+      <Badge tone="blue" title="Sumber harga Deriv CFD.">
+        Deriv
       </Badge>
     );
   }
   if (source === "csv-historical" || source === "real") {
     return (
-      <Badge tone="blue" title="Berasal dari dataset historis CSV.">
-        CSV
+      <Badge tone="muted" title="Dataset historis terverifikasi.">
+        Historis
       </Badge>
     );
   }

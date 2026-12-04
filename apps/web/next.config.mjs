@@ -23,6 +23,17 @@ const nextConfig = {
   outputFileTracingRoot: path.join(__dirname, "../.."),
   poweredByHeader: false,
   reactStrictMode: true,
+  async rewrites() {
+    const apiBase = (
+      process.env.API_INTERNAL_URL ?? `http://localhost:${process.env.PORT_API ?? "4000"}`
+    ).replace(/\/+$/, "");
+    return [
+      {
+        source: "/api/v1/:path*",
+        destination: `${apiBase}/api/v1/:path*`,
+      },
+    ];
+  },
 };
 
 export default nextConfig;

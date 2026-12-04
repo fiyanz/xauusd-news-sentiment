@@ -3,20 +3,46 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   createChart,
+  createSeriesMarkers,
+  CandlestickSeries,
+  HistogramSeries,
+  LineSeries,
   ColorType,
   CrosshairMode,
   ISeriesApi,
   IChartApi,
+  ISeriesMarkersPluginApi,
   Time,
-  SeriesMarker,
   LineStyle,
 } from "lightweight-charts";
-import { ZoomIn } from "lucide-react";
+import { ZoomIn, TrendingUp, Minus, Ruler, Undo2, Trash2 } from "lucide-react";
+import ChartDrawings from "./chart-drawings";
+import type { Drawing, DrawingTool } from "../lib/drawing";
+import {
+  buildChartMarkers,
+  type CalendarMarkerEvent,
+} from "../lib/chart-markers";
 import {
   VIEWPORT_CONFIG,
   restoreRange,
   shouldPrepend,
 } from "../lib/chart-viewport";
+import {
+  DEFAULT_CHART_VIEW,
+  INDICATORS,
+  type ChartViewSettings,
+  type IndicatorKey,
+  type IndicatorPoint,
+  type IndicatorToggles,
+  sma,
+  bollinger,
+  rsi,
+} from "../lib/indicators";
+import { dataAge, type DataAge } from "../lib/data-age";
+
+// Drawing per timeframe, memori saja (bukan localStorage — sengaja sederhana;
+// refresh halaman mengosongkan, sesuai scope "alat bantu belajar").
+const drawingsByTf = new Map<string, Drawing[]>();
 
 interface CandleItem {
   time: Time;
@@ -37,6 +63,7 @@ interface PredictionSnapshot {
   status: string;
   signal: string | null;
   confidence_pct: number | null;
+  predicted_return_pct: number | null;
   predicted_target_price: number | null;
   predicted_pips_delta: string | null;
   sentiment_label: string | null;
@@ -52,9 +79,9 @@ function signalTone(signal: string | null): "bullish" | "bearish" | "neutral" {
 }
 
 const SIGNAL_COLOR: Record<"bullish" | "bearish" | "neutral", string> = {
-  bullish: "#2962FF",
-  bearish: "#F23645",
-  neutral: "#FFD000",
+  bullish: "#3B82F6",
+  bearish: "#E5484D",
+  neutral: "#E5A93B",
 };
 
 function sourceLabel(source: ChartDataSource): string {
@@ -66,7 +93,7 @@ function sourceLabel(source: ChartDataSource): string {
     case "simulated":
       return "Simulasi";
     default:
-      return "Sumber tidak diketahui";
+      return "";
   }
 }
 
@@ -79,24 +106,16 @@ function sourceTitle(source: ChartDataSource): string {
     case "simulated":
       return "Data sintetis — bukan harga pasar nyata.";
     default:
-      return "API tidak melaporkan asal data.";
-  }
-}
-
-function sourceTone(source: ChartDataSource): "emerald" | "amber" | "red" | "neutral" {
-  switch (source) {
-    case "deriv-cfd":
-    case "csv-historical":
-      return "emerald";
-    case "simulated":
-      return "red";
-    default:
-      return "neutral";
+      return "";
   }
 }
 
 export interface MarketChartProps {
   timeframe: string;
+  /** Toggle indikator (state di page.tsx — satu sumber, dipakai panel belajar). */
+  indicators: IndicatorToggles;
+  /** Pengaturan tampilan elemen opsional chart (marker makro, garis target, volume, RSI). */
+  viewSettings?: ChartViewSettings;
   onPriceUpdate?: (price: { open: number; high: number; low: number; close: number; change: number }) => void;
 }
 
@@ -118,33 +137,111 @@ function getTimeframeSeconds(tf: string): number {
   }
 }
 
-export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
+export function MarketChart({
+  timeframe,
+  indicators,
+  viewSettings = DEFAULT_CHART_VIEW,
+  onPriceUpdate,
+}: MarketChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const targetLineRef = useRef<ISeriesApi<"Line"> | null>(null);
+  // v5: marker series bukan method series — plugin terpisah, di-update setMarkers().
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
-  // Pane volume hanya tampil bila ada volume ASLI (Deriv semua 0; CSV historis ada).
-  // Volume = histogram OVERLAY di pane harga (mekanisme v4, tanpa createPane public);
-  // reserve area bawah 0.2 saat ada volume biar batang volume tidak menutup candle.
+  // Indikator teknikal: overlay MA/BB di pane harga, RSI di pane 1 (opsional).
+  const maSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbUpperRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbMiddleRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbLowerRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const rsiSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  // Nilai terakhir tiap indikator aktif untuk legend chart.
+  const [indicatorLegend, setIndicatorLegend] = useState<Partial<Record<IndicatorKey, number>>>({});
+  // Ref sinkron: applyIndicators dipanggil dari closure effect [timeframe]
+  // (candle load/prepend/tick) — harus membaca toggle TERKINI, bukan value
+  // saat render mount.
+  const indicatorsRef = useRef(indicators);
+  indicatorsRef.current = indicators;
+  const viewSettingsRef = useRef(viewSettings);
+  viewSettingsRef.current = viewSettings;
+
+  // Alat gambar: tool aktif + daftar drawing (init dari memori per-TF).
+  const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
+  const [drawings, setDrawings] = useState<Drawing[]>(
+    () => drawingsByTf.get(timeframe) ?? []
+  );
+  // Reset tool + muat drawing saat timeframe berganti.
+  useEffect(() => {
+    setDrawingTool(null);
+    setDrawings(drawingsByTf.get(timeframe) ?? []);
+  }, [timeframe]);
+  const changeDrawings = (next: Drawing[]) => {
+    setDrawings(next);
+    drawingsByTf.set(timeframe, next);
+  };
+  const pickTool = (t: DrawingTool) => {
+    setDrawingTool((cur) => (cur === t ? null : t));
+  };
+  // Esc membatalkan tool gambar aktif.
+  useEffect(() => {
+    if (!drawingTool) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawingTool(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawingTool]);
+
+  // Pane volume hanya tampil bila user mengaktifkannya di Tampilan dan ada volume > 0.
   function syncVolumePane(data: CandleItem[]) {
-    const hasRealVolume = data.some((c) => (c.volume ?? 0) > 0);
-    volumeSeriesRef.current?.applyOptions({ visible: hasRealVolume });
+    const show =
+      viewSettingsRef.current.showVolume && data.some((c) => (c.volume ?? 0) > 0);
+    volumeSeriesRef.current?.applyOptions({ visible: show });
     chartRef.current?.priceScale("right").applyOptions({
-      scaleMargins: hasRealVolume
+      scaleMargins: show
         ? VIEWPORT_CONFIG.priceScaleMargins
         : VIEWPORT_CONFIG.priceScaleMarginsNoVolume,
     });
   }
 
   const [isLoading, setIsLoading] = useState(true);
+  // Tanpa data nyata (DB + CSV kosong) -> state jujur, bukan chart sintetis.
+  const [noData, setNoData] = useState(false);
+  // Umur data chart = now - timestamp candle terakhir. Basi (worker/service
+  // berhenti) langsung terlihat, bukan tertukar dengan "grafik berhenti bergerak".
+  const [dataAgeInfo, setDataAgeInfo] = useState<DataAge | null>(null);
   // Provenance candle di layar — satu kosakata API (deriv-cfd/csv-historical/
   // simulated); "unknown" hanya state awal sebelum response tiba.
   const [dataSource, setDataSource] = useState<ChartDataSource>("unknown");
-  const [prediction, setPrediction] = useState<PredictionSnapshot | null>(null);
+  const dataSourceRef = useRef<ChartDataSource>("unknown");
+  const lastTailResyncAtRef = useRef<number>(0);
+  const tailResyncPendingRef = useRef<boolean>(false);
+  const resyncTailRef = useRef<() => Promise<void>>(async () => {});
   const predictionRef = useRef<PredictionSnapshot | null>(null);
+  const calendarEventsRef = useRef<CalendarMarkerEvent[]>([]);
+  const [markerCount, setMarkerCount] = useState(0);
+
+  function applyMarkers(candles: CandleItem[]) {
+    if (!viewSettingsRef.current.showMacroMarkers) {
+      markersPluginRef.current?.setMarkers([]);
+      setMarkerCount(0);
+      return;
+    }
+    const built = buildChartMarkers(
+      candles,
+      calendarEventsRef.current,
+      getTimeframeSeconds(timeframeRef.current)
+    );
+    markersPluginRef.current?.setMarkers(built.markers);
+    setMarkerCount(built.calendarCount);
+  }
   const lastPriceRef = useRef<number | null>(null);
+  // Tick SSE Deriv terakhir (ms epoch). Umur data = now - max(candle ts, tick
+  // terakhir): di TF 4h candle terakhir boleh berusia 3h (baru buka bucket)
+  // selama tick masih masuk — data tetap fresh, tidak boleh tampil "stale".
+  const lastTickAtRef = useRef(0);
   const timeframeRef = useRef(timeframe);
 
   // Toolbar drawing lama (activeTool/isMagnet/isLocked/showDrawings) dihapus:
@@ -175,34 +272,34 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
 
     const chart = createChart(chartContainerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: "#0E131A" },
-        textColor: "#788292",
+        background: { type: ColorType.Solid, color: "#0B0E13" },
+        textColor: "#8A94A6",
       },
       grid: {
-        vertLines: { color: "#151B24" },
-        horzLines: { color: "#151B24" },
+        vertLines: { color: "#131822" },
+        horzLines: { color: "#131822" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: "rgba(120, 130, 146, 0.35)",
+          color: "rgba(138, 148, 166, 0.3)",
           width: 1,
           style: 3,
-          labelBackgroundColor: "#1E2633",
+          labelBackgroundColor: "#191F2C",
         },
         horzLine: {
-          color: "rgba(120, 130, 146, 0.35)",
+          color: "rgba(138, 148, 166, 0.3)",
           width: 1,
           style: 3,
-          labelBackgroundColor: "#F23645",
+          labelBackgroundColor: "#E5484D",
         },
       },
       rightPriceScale: {
-        borderColor: "#232B38",
+        borderColor: "#1E2533",
         scaleMargins: VIEWPORT_CONFIG.priceScaleMargins,
       },
       timeScale: {
-        borderColor: "#232B38",
+        borderColor: "#1E2533",
         timeVisible: true,
         secondsVisible: false,
         barSpacing: VIEWPORT_CONFIG.barSpacing,
@@ -223,54 +320,36 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
       },
     });
 
-    // Candlestick Theme: Royal Blue (#2962FF) Bullish, Crimson Red (#F23645) Bearish
-    const candleSeries = chart.addCandlestickSeries({
-      upColor: "#2962FF",
-      downColor: "#F23645",
+    // Candlestick Theme: Blue Bullish, Muted Crimson Bearish
+    const candleSeries = chart.addSeries(CandlestickSeries, {
+      upColor: "#3B82F6",
+      downColor: "#E5484D",
       borderVisible: true,
-      borderUpColor: "#2962FF",
-      borderDownColor: "#F23645",
-      wickUpColor: "#2962FF",
-      wickDownColor: "#F23645",
+      borderUpColor: "#3B82F6",
+      borderDownColor: "#E5484D",
+      wickUpColor: "#3B82F6",
+      wickDownColor: "#E5484D",
     });
 
-    const volumeSeries = chart.addHistogramSeries({
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      visible: false,
       color: "#2962FF",
       priceFormat: {
         type: "volume",
       },
-      // Overlay di pane harga (priceScaleId ""): ini mekanisme volume standar
-      // lightweight-charts v4 — v4.2.3 TIDAK punya createPane/paneIndex di API
-      // public, jadi pane terpisah tak bisa dibuat stabil. Volume di-reserve
-      // area bawah lewat volumeScaleMargins (top 0.82) supaya tidak menutup candle.
       priceScaleId: "",
-      // Hide label last-value volume (badge biru "0" yang bocor ke axis harga)
-      // — volume overlay tak perlu label, cukup batangnya.
       lastValueVisible: false,
       priceLineVisible: false,
-      // Autoscale robust: cap di persentil-90 volume non-nol supaya SATU spike
-      // outlier (mis. volume CSV historis 35247) tidak menarik skala dan membuat
-      // semua batang volume lain invisible (bug "volume cuma satu batang").
-      autoscaleInfoProvider: () => {
-        const vd = volumeSeriesRef.current?.data() ?? [];
-        const vals = vd
-          .map((d) => (d as { value: number }).value)
-          .filter((v) => v > 0)
-          .sort((a, b) => a - b);
-        if (vals.length === 0) return null;
-        const p90 = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.9))];
-        return { priceRange: { minValue: 0, maxValue: Math.max(p90, 1) } };
-      },
     });
 
-    volumeSeries.priceScale().applyOptions({
-      scaleMargins: VIEWPORT_CONFIG.volumeScaleMargins,
+    chart.priceScale("right").applyOptions({
+      scaleMargins: VIEWPORT_CONFIG.priceScaleMarginsNoVolume,
     });
 
     // Garis target prediksi (horizontal); di-update saat prediksi/candle berubah.
     // autoscaleInfoProvider null: garis target TIDAK ikut menarik skala harga,
     // supaya candle tidak gepeng saat target jauh dari harga berjalan.
-    const targetLine = chart.addLineSeries({
+    const targetLine = chart.addSeries(LineSeries, {
       color: SIGNAL_COLOR.neutral,
       lineStyle: LineStyle.Dashed,
       lineWidth: 1,
@@ -280,6 +359,37 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
       autoscaleInfoProvider: () => null,
     });
     targetLineRef.current = targetLine;
+
+    // Marker event ekonomi (CPI/NFP/FOMC) di atas candle.
+    const markersPlugin = createSeriesMarkers(candleSeries, []);
+    markersPluginRef.current = markersPlugin;
+
+    // --- Indikator teknikal -------------------------------------------------
+    // MA/BB = overlay LineSeries di pane harga (pane 0). RSI = LineSeries
+    // di pane terpisah (v5) dengan garis acuan 30/70 + skala 0-100.
+    const maSeries = chart.addSeries(LineSeries, {
+      color: INDICATORS.ma.color,
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const bbStyle = {
+      lineWidth: 1 as const,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    };
+    const bbUpper = chart.addSeries(LineSeries, { ...bbStyle, color: INDICATORS.bb.color, lineStyle: LineStyle.Dotted });
+    const bbMiddle = chart.addSeries(LineSeries, { ...bbStyle, color: INDICATORS.bb.color, lineStyle: LineStyle.Dotted });
+    const bbLower = chart.addSeries(LineSeries, { ...bbStyle, color: INDICATORS.bb.color, lineStyle: LineStyle.Dotted });
+    maSeriesRef.current = maSeries;
+    bbUpperRef.current = bbUpper;
+    bbMiddleRef.current = bbMiddle;
+    bbLowerRef.current = bbLower;
+    // Pane RSI dibuat dinamis hanya saat indikator RSI 14 diaktifkan user,
+    // agar tidak ada pane kecil kosong di bawah candle utama.
+    rsiSeriesRef.current = null;
 
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
@@ -361,17 +471,23 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
         try {
           let olderCandles: CandleItem[] = [];
 
-          // 1. Candle dari apps/api (DB Deriv -> CSV historis).
-          // `to` STRICTLY older (earliestTs - 1): kalau inklusif, DB mengembalikan
-          // baris boundary yang sudah ada -> CSV fallback tidak kepanggil ->
-          // hasMoreHistory=false permanen dan history tidak bisa di-load.
+          // 1. Candle dari apps/api (DB Deriv -> CSV historis), retry 1x agar
+          //    tidak jatuh palsu ke CSV futures yang berselisih basis ~$70.
           let res = await fetch(`/api/market/xauusd-candles?tf=${timeframe}&limit=200&to=${earliestTs - 1}`, {
             cache: "no-store",
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(12000),
           }).catch(() => null);
 
-          // 2. Fallback candle-cache bila API internal mati.
           if (!res || !res.ok) {
+            res = await fetch(`/api/market/xauusd-candles?tf=${timeframe}&limit=200&to=${earliestTs - 1}`, {
+              cache: "no-store",
+              signal: AbortSignal.timeout(12000),
+            }).catch(() => null);
+          }
+
+          // 2. Fallback candle-cache hanya jika chart tidak sedang memakai Deriv CFD
+          //    (mencegah pencampuran spot Deriv dengan futures CSV).
+          if ((!res || !res.ok) && dataSourceRef.current !== "deriv-cfd") {
             res = await fetch(`/api/market/candles?tf=${timeframe}&limit=200&to=${earliestTs - 1}`, {
               cache: "no-store",
               signal: AbortSignal.timeout(8000),
@@ -415,6 +531,8 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
                 }));
                 volumeSeries.setData(volumeData);
                 syncVolumePane(merged);
+                applyIndicators();
+                applyMarkers(merged);
 
                 // Pertahankan view user: geser logical range sebanyak bar yang
                 // di-prepend supaya candle yang sama tetap terlihat (bukan reset).
@@ -457,7 +575,7 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
 
     // Real-Time Server-Sent Events (SSE) for low-overhead live tick updates
     const INTERNAL_STREAM_URL = "/api/market/stream";
-    const FALLBACK_STREAM_URL = "http://localhost:4000/api/v1/market/xauusd/stream";
+    const FALLBACK_STREAM_URL = "/api/v1/market/xauusd/stream";
     const MAX_RECONNECT_DELAY_MS = 30_000;
     const FALLBACK_PROBE_INTERVAL = 10;
 
@@ -468,13 +586,16 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
     let fallbackAttempts = 0;
     let isStreamDisposed = false;
 
+    let rolloverTimer: ReturnType<typeof setTimeout> | null = null;
+
     const handleTick = (event: MessageEvent) => {
       try {
         const tick = JSON.parse(event.data as string) as { price?: number; timestampUtc?: number };
         if (
           !Number.isFinite(tick.price) ||
           !candleSeriesRef.current ||
-          currentCandlesRef.current.length === 0
+          currentCandlesRef.current.length === 0 ||
+          dataSourceRef.current === "csv-historical"
         ) {
           return;
         }
@@ -483,14 +604,22 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
 
         const tfSec = getTimeframeSeconds(timeframe);
         const tickTs = tick.timestampUtc || Math.floor(Date.now() / 1000);
+        lastTickAtRef.current = tickTs * 1000;
         const currentBucketTime = Math.floor(tickTs / tfSec) * tfSec;
         const lastCandle = currentCandlesRef.current[currentCandlesRef.current.length - 1]!;
         const lastCandleTs = Number(lastCandle.time);
 
+        if (currentBucketTime > lastCandleTs + tfSec) {
+          // Terdeteksi gap (>= 1 bar terlewat antara candle terakhir & tick live):
+          // ambil ulang ekor candle asli dari Deriv sebelum menambah bar baru.
+          void resyncTailRef.current();
+          return;
+        }
+
         let targetCandle: CandleItem;
 
         if (currentBucketTime > lastCandleTs) {
-          // New candle bar started for the timeframe
+          // Bar baru dimulai — gambar sementara lalu verifikasi close/open asli ke Deriv 2,5 detik kemudian.
           targetCandle = {
             time: currentBucketTime as Time,
             open: price,
@@ -500,6 +629,10 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
             volume: 0,
           };
           currentCandlesRef.current.push(targetCandle);
+          if (rolloverTimer) clearTimeout(rolloverTimer);
+          rolloverTimer = setTimeout(() => {
+            if (!isStreamDisposed) void resyncTailRef.current();
+          }, 2_500);
         } else {
           // Update active forming candle
           targetCandle = {
@@ -518,6 +651,7 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
 
         candleSeriesRef.current.update(targetCandle);
         applyTargetLine(predictionRef.current);
+        applyIndicators();
         volumeSeriesRef.current?.update({
           time: targetCandle.time,
           value: targetCandle.volume ?? 0,
@@ -534,6 +668,7 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
         };
         setHoveredCandle(val);
         onPriceUpdateRef.current?.(val);
+        refreshDataAge();
       } catch {
         // Ignore malformed tick
       }
@@ -614,9 +749,13 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
       resizeObserver.disconnect();
       isStreamDisposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (rolloverTimer) clearTimeout(rolloverTimer);
       eventSource?.close();
+      // Plugin marker ikut dibongkar bersama chart.remove().
+      markersPluginRef.current = null;
       chart.remove();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeframe]);
 
   // Fetch initial windowed candles when timeframe changes
@@ -635,7 +774,7 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
         }).catch(() => null);
 
         if (!res || !res.ok) {
-          res = await fetch("http://localhost:4000/api/v1/analytics/macro-sentiment/latest", {
+          res = await fetch("/api/v1/analytics/macro-sentiment/latest", {
             cache: "no-store",
             signal: AbortSignal.timeout(8000),
           }).catch(() => null);
@@ -647,6 +786,8 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
             status: json.status ?? "unavailable",
             signal: json.signal ?? null,
             confidence_pct: json.confidence_pct ?? null,
+            predicted_return_pct:
+              typeof json.predicted_return_pct === "number" ? json.predicted_return_pct : null,
             predicted_target_price: json.predicted_target_price ?? null,
             predicted_pips_delta: json.predicted_pips_delta ?? null,
             sentiment_label: json.sentiment_label ?? null,
@@ -654,7 +795,6 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
             timestamp_utc: json.timestamp_utc ?? null,
           };
           predictionRef.current = snapshot;
-          setPrediction(snapshot);
           applyTargetLine(snapshot);
         }
       } catch {
@@ -662,19 +802,94 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
       }
     };
 
+    const resyncTail = async () => {
+      if (
+        isCancelled ||
+        tailResyncPendingRef.current ||
+        Date.now() - lastTailResyncAtRef.current < 4_000
+      ) {
+        return;
+      }
+      if (dataSourceRef.current === "csv-historical") return;
+      tailResyncPendingRef.current = true;
+      lastTailResyncAtRef.current = Date.now();
+      try {
+        const res = await fetch(`/api/market/xauusd-candles?tf=${timeframe}&limit=24`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null);
+        if (isCancelled || !res || !res.ok || !candleSeriesRef.current) return;
+        const json = await res.json();
+        const freshList = (json.data || []) as Array<{
+          timestampUtc: number;
+          open: number;
+          high: number;
+          low: number;
+          close: number;
+          volume?: number;
+        }>;
+        if (freshList.length === 0) return;
+
+        const prevRange = chartRef.current?.timeScale().getVisibleLogicalRange() ?? null;
+        const mapByTs = new Map<number, CandleItem>();
+        for (const bar of currentCandlesRef.current) {
+          mapByTs.set(Number(bar.time), bar);
+        }
+        let added = 0;
+        for (const c of freshList) {
+          if (!mapByTs.has(c.timestampUtc)) added++;
+          mapByTs.set(c.timestampUtc, {
+            time: c.timestampUtc as Time,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: c.volume,
+          });
+        }
+        const merged = Array.from(mapByTs.values()).sort(
+          (a, b) => (a.time as number) - (b.time as number)
+        );
+        currentCandlesRef.current = merged;
+        candleSeriesRef.current.setData(merged);
+        syncVolumePane(merged);
+        applyIndicators();
+        applyTargetLine(predictionRef.current);
+        applyMarkers(merged);
+        if (prevRange) {
+          chartRef.current?.timeScale().setVisibleLogicalRange({
+            from: prevRange.from,
+            to: prevRange.to + added,
+          });
+        }
+        refreshDataAge();
+      } catch {
+        // Coba lagi di rollover/siklus berikutnya
+      } finally {
+        tailResyncPendingRef.current = false;
+      }
+    };
+    resyncTailRef.current = resyncTail;
+
     async function loadInitialWindow() {
       try {
         let candles: CandleItem[] = [];
+        dataSourceRef.current = "unknown";
         setDataSource("unknown");
 
-        // 1. Candle dari apps/api: DB (Deriv via worker) -> CSV historis.
-        //    Provenance jujur: deriv-cfd / csv-historical / simulated.
+        // 1. Candle dari apps/api: DB (Deriv) + live Deriv tail sync (retry 1x bila timeout).
         let res = await fetch(`/api/market/xauusd-candles?tf=${timeframe}&limit=250`, {
           cache: "no-store",
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(12000),
         }).catch(() => null);
-        // 2. Fallback candle-cache (CSV lokal cepat, engine candle-repository)
-        //    bila API internal mati/timeout — provenance sama satu kosakata.
+        if (!res || !res.ok) {
+          await new Promise((r) => setTimeout(r, 500));
+          res = await fetch(`/api/market/xauusd-candles?tf=${timeframe}&limit=250`, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(12000),
+          }).catch(() => null);
+        }
+        // 2. Fallback candle-cache hanya jika API utama tidak tersedia setelah retry.
         if (!res || !res.ok) {
           res = await fetch(`/api/market/candles?tf=${timeframe}&limit=250`, {
             cache: "no-store",
@@ -702,14 +917,24 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
             reportedSource === "csv-historical" ||
             reportedSource === "simulated"
           ) {
+            dataSourceRef.current = reportedSource;
             setDataSource(reportedSource);
           } else if (json.isSimulated === true) {
+            dataSourceRef.current = "simulated";
             setDataSource("simulated");
           }
         }
 
         if (isCancelled || !candleSeriesRef.current || !volumeSeriesRef.current) return;
 
+        if (candles.length === 0) {
+          // Kontrak unavailable: tidak ada generator acak lagi. Chart kosong
+          // + pesan jujur; sumber tetap dilaporkan apa adanya.
+          setNoData(true);
+          return;
+        }
+
+        setNoData(false);
         if (candles.length > 0) {
           currentCandlesRef.current = candles;
           candleSeriesRef.current.setData(candles);
@@ -721,42 +946,24 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
           }));
           volumeSeriesRef.current.setData(volumeData);
           syncVolumePane(candles);
+          applyIndicators();
+          applyTargetLine(predictionRef.current);
 
-          // Place economic news event markers (e.g. CPI, NFP, FOMC)
+          // Penanda rilis berita ekonomi berdampak tinggi (CPI, NFP, FOMC, PCE) di bawah candle
           try {
-            let calRes = await fetch("/api/market/calendar").catch(() => null);
+            let calRes = await fetch("/api/market/calendar?days=90", {
+              cache: "no-store",
+            }).catch(() => null);
             if (!calRes || !calRes.ok) {
-              calRes = await fetch("http://localhost:4000/api/v1/calendar/upcoming").catch(() => null);
+              calRes = await fetch("/api/v1/calendar/upcoming").catch(() => null);
             }
 
-            if (calRes && calRes.ok) {
+            if (!isCancelled && calRes && calRes.ok) {
               const calJson = await calRes.json();
-              const markers: SeriesMarker<Time>[] = [];
-
-              if (calJson.events && calJson.events.length > 0 && candles.length > 0) {
-                const minTime = candles[0]!.time as number;
-                const maxTime = candles[candles.length - 1]!.time as number;
-
-                for (const ev of calJson.events) {
-                  const evTime = ev.dateUtc;
-                  if (evTime >= minTime && evTime <= maxTime) {
-                    const nearest = candles.reduce((prev, curr) =>
-                      Math.abs((curr.time as number) - evTime) < Math.abs((prev.time as number) - evTime) ? curr : prev
-                    );
-                    markers.push({
-                      time: nearest.time,
-                      position: "belowBar",
-                      color: ev.eventCode === "CPI" ? "#F23645" : "#FFD000",
-                      shape: "circle",
-                      text: `III ${ev.eventCode}`,
-                    });
-                  }
-                }
-              }
-
-              if (markers.length > 0) {
-                candleSeriesRef.current.setMarkers(markers);
-              }
+              calendarEventsRef.current = Array.isArray(calJson.events)
+                ? (calJson.events as CalendarMarkerEvent[])
+                : [];
+              applyMarkers(candles);
             }
           } catch {
             // Quiet calendar marker failure
@@ -775,6 +982,7 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
             setHoveredCandle(val);
             onPriceUpdateRef.current?.(val);
           }
+          refreshDataAge();
 
           // Restore view tersimpan: clamp + preservasi span dikerjakan module
           // chart-viewport (maxTo = candleCount-1+rightOffset, satu sumber
@@ -822,22 +1030,172 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
 
     loadInitialWindow();
 
+    // Poll berkala agar prediksi 4H otomatis (NewsWatcher) langsung memperbarui
+    // garis target dan badge sinyal di chart tanpa perlu reload halaman.
+    const pollTimer = setInterval(() => {
+      if (!isCancelled) loadPrediction();
+    }, 60_000);
+
     return () => {
       isCancelled = true;
+      clearInterval(pollTimer);
       isReadyRef.current = false;
       userHasInteractedRef.current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeframe]);
 
+  // --- Indikator ------------------------------------------------------------
+  // Pemetaan IndicatorPoint -> data series (null sebelum periode terpenuhi
+  // dibuang: chart v5 menggambar gap whitespace hanya untuk data yang hilang
+  // di tengah, null awal = tidak digambar).
+  // Umur data = now - timestamp data paling baru (candle terakhir ATAU tick
+  // Deriv terakhir, mana yang lebih segar). Di TF 4h candle terakhir boleh
+  // masih terbuka (berusia <4h) selama tick Deriv masuk — data tetap fresh.
+  const refreshDataAge = () => {
+    const lastCandleTs = currentCandlesRef.current[currentCandlesRef.current.length - 1]?.time;
+    const newestMs = Math.max(
+      lastCandleTs ? (lastCandleTs as number) * 1000 : 0,
+      lastTickAtRef.current
+    );
+    if (!newestMs) {
+      setDataAgeInfo(null);
+      return;
+    }
+    setDataAgeInfo(dataAge(new Date(newestMs).toISOString(), Date.now()));
+  };
+
+  function toSeriesData(candles: CandleItem[], points: IndicatorPoint[]) {
+    return candles
+      .map((c, i) => ({ time: c.time, value: points[i]?.value ?? null }))
+      .filter((p): p is { time: Time; value: number } => p.value !== null);
+  }
+
+  /**
+   * (Re)hitung + terapkan semua indikator dari currentCandlesRef. Dipanggil
+   * setelah setData awal, prepend history, dan tick SSE — satu pintu.
+   */
+  function applyIndicators() {
+    const active = indicatorsRef.current;
+    const candles = currentCandlesRef.current;
+    const chart = chartRef.current;
+    const closes = candles.map((c) => c.close);
+
+    const maPts = candles.length > 0 ? sma(closes, 20) : [];
+    const bb = candles.length > 0 ? bollinger(closes, 20, 2) : null;
+    const rsiPts = candles.length > 0 ? rsi(closes, 14) : [];
+    const maData = toSeriesData(candles, maPts);
+    const rsiData = toSeriesData(candles, rsiPts);
+
+    maSeriesRef.current?.applyOptions({ visible: active.ma });
+    maSeriesRef.current?.setData(maData);
+    for (const [ref, points] of [
+      [bbUpperRef, bb?.upper],
+      [bbMiddleRef, bb?.middle],
+      [bbLowerRef, bb?.lower],
+    ] as const) {
+      ref.current?.applyOptions({ visible: active.bb });
+      ref.current?.setData(points ? toSeriesData(candles, points) : []);
+    }
+    if (chart) {
+      if (active.rsi) {
+        if (!rsiSeriesRef.current) {
+          const rsiSeries = chart.addSeries(
+            LineSeries,
+            {
+              color: INDICATORS.rsi.color,
+              lineWidth: 1,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+              priceFormat: { type: "price", precision: 1, minMove: 0.1 },
+            },
+            1
+          );
+          rsiSeries.createPriceLine({
+            price: 70,
+            color: "rgba(242, 54, 69, 0.4)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: "",
+          });
+          rsiSeries.createPriceLine({
+            price: 30,
+            color: "rgba(41, 98, 255, 0.4)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: "",
+          });
+          rsiSeries.priceScale().applyOptions({
+            scaleMargins: { top: 0.08, bottom: 0.08 },
+            autoScale: true,
+          });
+          rsiSeriesRef.current = rsiSeries;
+        }
+        rsiSeriesRef.current.applyOptions({ visible: true });
+        rsiSeriesRef.current.setData(rsiData);
+        const rsiPane = chart.panes()[1];
+        if (rsiPane) rsiPane.setHeight(110);
+      } else {
+        if (rsiSeriesRef.current) {
+          try {
+            chart.removeSeries(rsiSeriesRef.current);
+          } catch {}
+          rsiSeriesRef.current = null;
+        }
+        if (chart.panes().length > 1) {
+          try {
+            chart.removePane(1);
+          } catch {}
+        }
+      }
+    }
+
+    // Legend: nilai terakhir tiap indikator aktif (undefined = periode belum terpenuhi).
+    const last = (points: IndicatorPoint[] | undefined): number | undefined => {
+      for (let i = (points?.length ?? 0) - 1; i >= 0; i--) {
+        const v = points![i]!.value;
+        if (v !== null) return v;
+      }
+      return undefined;
+    };
+    setIndicatorLegend({
+      ma: active.ma ? last(maPts) : undefined,
+      bb: active.bb ? last(bb?.middle) : undefined,
+      rsi: active.rsi ? last(rsiPts) : undefined,
+    });
+  }
+
+  useEffect(() => {
+    applyIndicators();
+    syncVolumePane(currentCandlesRef.current);
+    applyMarkers(currentCandlesRef.current);
+    applyTargetLine(predictionRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [indicators, viewSettings]);
+
   // Garis target prediksi: horizontal di harga target, membentang di atas
-  // rentang candle yang tampil. Warna mengikuti sinyal.
+  // rentang candle yang tampil. Bila model memiliki predicted_return_pct,
+  // jangkarkan ke close candle terakhir agar selaras dengan harga chart (Deriv Spot).
   const applyTargetLine = (pred: PredictionSnapshot | null) => {
     const series = targetLineRef.current;
     if (!series) return;
 
-    const price = pred?.predicted_target_price;
     const bars = currentCandlesRef.current;
-    if (!price || !Number.isFinite(price) || bars.length === 0) {
+    if (!viewSettingsRef.current.showTargetLine || !pred || bars.length === 0) {
+      series.setData([]);
+      return;
+    }
+
+    const lastClose = bars[bars.length - 1]!.close;
+    const price =
+      typeof pred.predicted_return_pct === "number" && Number.isFinite(lastClose)
+        ? Number((lastClose * (1 + pred.predicted_return_pct / 100)).toFixed(2))
+        : pred.predicted_target_price;
+
+    if (!price || !Number.isFinite(price)) {
       series.setData([]);
       return;
     }
@@ -845,146 +1203,180 @@ export function MarketChart({ timeframe, onPriceUpdate }: MarketChartProps) {
     const from = bars[0]!.time as number;
     const to =
       (bars[bars.length - 1]!.time as number) + getTimeframeSeconds(timeframeRef.current);
-    series.applyOptions({ color: SIGNAL_COLOR[signalTone(pred?.signal ?? null)] });
+    series.applyOptions({ color: SIGNAL_COLOR[signalTone(pred.signal ?? null)] });
     series.setData([
       { time: from as Time, value: price },
       { time: to as Time, value: price },
     ]);
   };
 
-  // Badge provenance: selalu tampil untuk intraday (di mana estimasi H1 vs
-  // CSV nyata penting), selain itu hanya bila API melaporkan source.
-  const showSourceBadge =
-    dataSource !== "unknown" || timeframe === "5m" || timeframe === "15m" || timeframe === "1m";
-
-  const sourceBadgeClasses: Record<string, string> = {
-    emerald: "border-ex-blue/40 text-ex-blue",
-    amber: "border-ex-yellow/40 text-ex-yellow",
-    red: "border-ex-red/40 text-ex-red",
-    neutral: "border-ex-border text-ex-muted",
-  };
-  const sourceDotClasses: Record<string, string> = {
-    emerald: "bg-ex-blue",
-    amber: "bg-ex-yellow",
-    red: "bg-ex-red",
-    neutral: "bg-ex-muted",
-  };
-
-  const predToneValue = signalTone(prediction?.signal ?? null);
-  const predBadgeClasses: Record<string, string> = {
-    bullish: "border-[#2962FF]/50 text-[#8FB0FF]",
-    bearish: "border-[#F23645]/50 text-[#FF8A93]",
-    neutral: "border-[#FFD000]/40 text-[#FFD000]",
-  };
-  const targetPrice = prediction?.predicted_target_price ?? null;
-  const predictionOk = prediction?.status === "ok" || prediction?.status === "success";
-  const livePrice = hoveredCandle?.close ?? null;
-  const targetDelta =
-    targetPrice !== null && livePrice !== null ? targetPrice - livePrice : null;
+  const srcText = sourceLabel(dataSource);
 
   return (
-    <div className="relative w-full h-full flex bg-[#0E131A] overflow-hidden select-none">
-      {/* 1. Toolbar vertikal ramping — hanya tool yang benar-benar berfungsi.
-          Tool drawing mati (trendline/spline/brush/text/magnet/lock/eye/trash/
-          layers) dihapus: tidak pernah ada implementasi drawing di chart. */}
-      <aside className="w-10 border-r border-[#1E2633] bg-[#141A22] flex flex-col items-center py-2 space-y-1 z-20 shrink-0 select-none overflow-y-auto dock-scroll">
+    <div className="relative w-full h-full flex bg-ex-bg overflow-hidden select-none">
+      {/* Toolbar vertikal sisi kiri — khusus alat zoom & gambar dengan ikon seragam. */}
+      <aside className="w-10 border-r border-ex-border bg-ex-surface flex flex-col items-center py-2.5 gap-1.5 z-20 shrink-0 select-none">
         <button
           type="button"
           onClick={() => chartRef.current?.timeScale().fitContent()}
-          title="Zoom Fit Content"
-          className="p-1.5 text-[#788292] hover:text-[#E0E3EB] hover:bg-[#1E2633] transition-colors"
+          title="Sesuaikan rentang chart"
+          className="w-7 h-7 flex items-center justify-center rounded-md text-ex-muted hover:text-ex-text hover:bg-ex-panel transition-colors"
         >
-          <ZoomIn className="w-4 h-4" />
+          <ZoomIn className="w-4 h-4" strokeWidth={1.6} />
         </button>
+        <div className="w-5 border-t border-ex-border my-0.5" />
+        {([
+          ["trendline", TrendingUp, "Trendline — klik 2 titik"],
+          ["hline", Minus, "Garis horizontal — klik 1 titik"],
+          ["measure", Ruler, "Ukur jarak harga — klik 2 titik"],
+        ] as [DrawingTool, React.ComponentType<{ className?: string; strokeWidth?: number }>, string][]).map(
+          ([t, Icon, title]) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => pickTool(t)}
+              title={`${title} (Esc = batal)`}
+              className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors ${
+                drawingTool === t
+                  ? "text-ex-bg bg-ex-yellow"
+                  : "text-ex-muted hover:text-ex-text hover:bg-ex-panel"
+              }`}
+            >
+              <Icon className="w-4 h-4" strokeWidth={1.6} />
+            </button>
+          )
+        )}
+        {drawings.length > 0 && (
+          <>
+            <div className="w-5 border-t border-ex-border my-0.5" />
+            <button
+              type="button"
+              onClick={() => changeDrawings(drawings.slice(0, -1))}
+              title="Urungkan gambar terakhir"
+              className="w-7 h-7 flex items-center justify-center rounded-md text-ex-muted hover:text-ex-text hover:bg-ex-panel transition-colors"
+            >
+              <Undo2 className="w-4 h-4" strokeWidth={1.6} />
+            </button>
+            <button
+              type="button"
+              onClick={() => changeDrawings([])}
+              title="Hapus semua gambar"
+              className="w-7 h-7 flex items-center justify-center rounded-md text-ex-muted hover:text-ex-text hover:bg-ex-panel transition-colors"
+            >
+              <Trash2 className="w-4 h-4" strokeWidth={1.6} />
+            </button>
+          </>
+        )}
       </aside>
 
-      {/* 2. Chart Canvas Area */}
+      {/* Area kanvas chart */}
       <div className="relative flex-1 h-full min-w-0 min-h-0 flex flex-col">
-        {/* Terminal Chart Header Overlay: Gold vs US Dollar · Timeframe · O H L C */}
-        <div className="absolute top-2.5 left-4 right-4 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-ex-muted pointer-events-none select-none">
-          <div className="flex items-center space-x-1.5 font-sans text-ex-text font-bold">
-            <span className="w-2.5 h-2.5 rounded-full bg-ex-yellow inline-block"></span>
-            <span className="hidden sm:inline">Gold vs US Dollar</span>
-            <span className="text-ex-muted font-normal">· {timeframe.toUpperCase()} ·</span>
-          </div>
-          {showSourceBadge && (
-            <span
-              title={sourceTitle(dataSource)}
-              className={`pointer-events-auto flex items-center space-x-1 px-1.5 py-0.5 border font-mono text-[10px] ${sourceBadgeClasses[sourceTone(dataSource)]}`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${sourceDotClasses[sourceTone(dataSource)]}`}
-              />
-              <span>{sourceLabel(dataSource)}</span>
+        {/* Overlay informasi ringkas: pasangan, OHLC aktif, dan indikator aktif */}
+        <div className="absolute top-2.5 left-3.5 right-3.5 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ex-muted pointer-events-none select-none tabular-nums">
+          <span className="font-medium text-ex-text">
+            XAU/USD <span className="text-ex-muted font-normal">{timeframe}</span>
+          </span>
+          {srcText && (
+            <span title={sourceTitle(dataSource)} className="pointer-events-auto hidden md:inline text-ex-muted/80">
+              {srcText}
             </span>
           )}
-          {predictionOk && targetPrice !== null ? (
-            <span
-              title={`Prediksi 4H bucket ${prediction.bucket_time_utc ?? "-"}. Harga chart: Deriv CFD, bukan spot interbank.`}
-              className={`pointer-events-auto hidden md:flex items-center space-x-1 px-1.5 py-0.5 border font-mono text-[10px] ${predBadgeClasses[predToneValue]}`}
-            >
-              <span>Prediksi {prediction.signal ?? "-"}</span>
-              <span>· target {targetPrice.toFixed(2)}</span>
-              {targetDelta !== null && Number.isFinite(targetDelta) ? (
-                <span>
-                  · {targetDelta >= 0 ? "+" : ""}
-                  {targetDelta.toFixed(2)}
-                </span>
-              ) : null}
-              {prediction.confidence_pct !== null ? (
-                <span>· {prediction.confidence_pct}%</span>
-              ) : null}
-            </span>
-          ) : null}
           {hoveredCandle ? (
-            <div className="flex items-center space-x-2.5">
+            <div className="flex items-center gap-2.5">
               <span className="hidden sm:inline">
-                O <span className="text-ex-text font-semibold">{hoveredCandle.open.toFixed(3)}</span>
+                O <span className="text-ex-text">{hoveredCandle.open.toFixed(2)}</span>
               </span>
               <span className="hidden sm:inline">
-                H <span className="text-ex-text font-semibold">{hoveredCandle.high.toFixed(3)}</span>
+                H <span className="text-ex-text">{hoveredCandle.high.toFixed(2)}</span>
               </span>
               <span className="hidden sm:inline">
-                L <span className="text-ex-text font-semibold">{hoveredCandle.low.toFixed(3)}</span>
+                L <span className="text-ex-text">{hoveredCandle.low.toFixed(2)}</span>
               </span>
               <span>
                 C{" "}
-                <span
-                  className={
-                    hoveredCandle.close >= hoveredCandle.open
-                      ? "text-ex-blue font-semibold"
-                      : "text-ex-red font-semibold"
-                  }
-                >
-                  {hoveredCandle.close.toFixed(3)}
+                <span className={hoveredCandle.close >= hoveredCandle.open ? "text-ex-blue" : "text-ex-red"}>
+                  {hoveredCandle.close.toFixed(2)}
                 </span>
               </span>
-              <span
-                className={
-                  hoveredCandle.change >= 0 ? "text-ex-blue font-semibold" : "text-ex-red font-semibold"
-                }
-              >
+              <span className={hoveredCandle.change >= 0 ? "text-ex-blue" : "text-ex-red"}>
                 {hoveredCandle.change >= 0 ? `+${hoveredCandle.change}%` : `${hoveredCandle.change}%`}
               </span>
             </div>
           ) : null}
+          {(Object.keys(indicatorLegend) as IndicatorKey[]).length > 0 && (
+            <div className="flex items-center gap-2.5">
+              {(Object.entries(indicatorLegend) as [IndicatorKey, number | undefined][]).map(
+                ([key, value]) =>
+                  value !== undefined &&
+                  value !== null && (
+                    <span key={key} className="hidden sm:inline" style={{ color: INDICATORS[key].color }}>
+                      {INDICATORS[key].label.split(" ")[0]}{" "}
+                      <span>{key === "rsi" ? value.toFixed(1) : value.toFixed(2)}</span>
+                    </span>
+                  )
+              )}
+            </div>
+          )}
+          {markerCount > 0 && (
+            <span
+              title="Penanda rilis makro (CPI, NFP, FOMC, PCE) tampil di bawah candle."
+              className="pointer-events-auto hidden lg:inline text-ex-muted/80"
+            >
+              {markerCount} rilis makro
+            </span>
+          )}
+          {dataAgeInfo && dataAgeInfo.tone !== "fresh" && dataAgeInfo.tone !== "unknown" && (
+            <span
+              title={`Data terakhir ${dataAgeInfo.hours?.toFixed(1)} jam lalu.`}
+              className={`pointer-events-auto rounded px-1.5 py-0.5 text-[10px] ${
+                dataAgeInfo.tone === "warn"
+                  ? "bg-ex-yellow/10 text-ex-yellow"
+                  : "bg-ex-red/10 text-ex-red"
+              }`}
+            >
+              Data {dataAgeInfo.label} lalu
+            </span>
+          )}
+          {timeframe === "30m" && dataSource === "csv-historical" && (
+            <span
+              title="Timeframe 30m diturunkan dari candle H1 (estimasi)."
+              className="pointer-events-auto rounded bg-ex-yellow/10 text-ex-yellow px-1.5 py-0.5 text-[10px]"
+            >
+              Estimasi H1
+            </span>
+          )}
         </div>
 
         {/* Loading state indicator */}
         {isLoading && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#0E131A]/80 text-ex-muted text-xs font-mono">
-            <span>Memuat data XAUUSD...</span>
-            <span className="text-[10px] opacity-70">
-              {timeframe === "5m" || timeframe === "15m" || timeframe === "1m"
-                ? "Menyiapkan data intraday (data nyata atau estimasi H1)"
-                : "Menyiapkan data XAUUSD"}
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 bg-ex-bg/85 text-ex-muted text-xs">
+            <span>Memuat grafik XAU/USD...</span>
+          </div>
+        )}
+
+        {/* State jujur tanpa data */}
+        {noData && !isLoading && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 text-center px-4">
+            <span className="text-xs font-medium text-ex-text">Data belum tersedia untuk timeframe ini</span>
+            <span className="text-xs text-ex-muted max-w-xs">
+              Sumber harga kosong. Coba timeframe lain atau tunggu sinkronisasi worker selesai.
             </span>
           </div>
         )}
 
         {/* Canvas DOM container: min-h-0 (bukan min-h tetap) supaya flex bisa
             menyusut saat viewport/dock berubah — chart tidak pernah overflow. */}
-        <div ref={chartContainerRef} className="w-full flex-1 min-h-0" />
+        <div ref={chartContainerRef} className="relative w-full flex-1 min-h-0">
+          <ChartDrawings
+            containerRef={chartContainerRef}
+            chartRef={chartRef}
+            candleRef={candleSeriesRef}
+            tool={drawingTool}
+            onToolDone={() => setDrawingTool(null)}
+            drawings={drawings}
+            onChangeDrawings={changeDrawings}
+          />
+        </div>
       </div>
     </div>
   );

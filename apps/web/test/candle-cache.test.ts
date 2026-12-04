@@ -1,8 +1,8 @@
 /**
  * Tes candle-cache DI INTERFACE (`getCandles`) — seam yang sama dengan route
  * /api/market/candles. Kontrak: adapter tipis di atas engine kanonik
- * candle-repository, SATU kosakata provenance ('deriv-cfd'|'csv-historical'|
- * 'simulated'), nilai candle identik dengan engine (bukan parser duplikat).
+ * candle-repository, SATU kosakata provenance ('deriv-cfd'|'csv-historical'),
+ * nilai candle identik dengan engine (bukan parser duplikat).
  *
  * Tanpa mock: engine kanonik dipakai sebagai oracle nilai lewat file CSV asli.
  */

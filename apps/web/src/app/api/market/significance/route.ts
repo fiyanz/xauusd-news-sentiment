@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 
-import { sentimentDataPath } from "@/lib/paths";
+import { apiBaseUrl, sentimentDataPath } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
 
-const API_TIMEOUT_MS = 2000;
+const API_TIMEOUT_MS = 3000;
 const DISCLAIMER = "FR-10: Research Analytics Only • Non-Advisory";
 
 function findSignificanceFile(): string | null {
@@ -25,11 +25,29 @@ function findSignificanceFile(): string | null {
 }
 
 /**
- * Signifikansi statistik model (reports/significance.json) yang ditulis oleh
- * pipeline evaluasi. Dibaca defensif: bila file belum ada, kembalikan
- * `unavailable` — tidak ada angka bawaan.
+ * Signifikansi statistik model (reports/significance.json):
+ * 1) Query API internal (/api/v1/analytics/significance -> sentiment service)
+ * 2) Fallback baca file lokal reports/significance.json (dev tanpa API)
+ * 3) Unavailable — tidak ada angka bawaan.
  */
 export async function GET() {
+  try {
+    const apiRes = await fetch(`${apiBaseUrl()}/api/v1/analytics/significance`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+    if (apiRes.ok) {
+      const data = await apiRes.json();
+      if (data?.status === "ok" && data?.significance) {
+        return NextResponse.json({
+          status: "ok",
+          significance: data.significance,
+          disclaimer: DISCLAIMER,
+        });
+      }
+    }
+  } catch {}
+
   const filePath = findSignificanceFile();
 
   if (!filePath) {

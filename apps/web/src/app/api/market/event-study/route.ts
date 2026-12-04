@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
+import { apiBaseUrl } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
 
-const API_TIMEOUT_MS = 2000;
+const API_TIMEOUT_MS = 5000;
 const DISCLAIMER = "FR-10: Research Analytics Only • Non-Advisory";
 
 /**
- * Event study dihitung oleh API analitik (localhost:4000) dari kalender dan
+ * Event study dihitung oleh API analitik dari kalender dan
  * candle nyata. Route ini hanya proksi — tidak ada angka bawaan.
  */
 export async function GET(request: Request) {
@@ -14,7 +15,7 @@ export async function GET(request: Request) {
   const code = (searchParams.get("code") || "cpi").toLowerCase();
 
   try {
-    const apiRes = await fetch(`http://localhost:4000/api/v1/analytics/event-study/${code}`, {
+    const apiRes = await fetch(`${apiBaseUrl()}/api/v1/analytics/event-study/${code}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });

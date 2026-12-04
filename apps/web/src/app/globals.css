@@ -3,16 +3,21 @@
 @tailwind utilities;
 
 :root {
-  --background: #0E131A;
-  --foreground: #E0E3EB;
+  --background: #0B0E13;
+  --foreground: #EDF0F5;
 }
 
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   overflow: hidden;
   overscroll-behavior: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Chart canvas: biar touch pan/pinch lightweight-charts tidak dibajak
@@ -21,33 +26,26 @@ body {
   touch-action: none;
 }
 
-/* Dock TETAP bisa di-scroll (overflow-y-auto di wadah), tapi batang scrollbar
-   DISEMBUNYIKAN visual — permintaan user: hapus scrollbar-nya, bukan fungsi
-   scroll-nya. Konten panjang scroll mulus tanpa batang terlihat. */
+/* Dock tetap bisa di-scroll dengan halus tanpa scrollbar visual yang mengganggu. */
 .dock-scroll {
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* IE/Edge legacy */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   overscroll-behavior: contain;
 }
 .dock-scroll::-webkit-scrollbar {
-  display: none; /* Chrome/Safari/WebKit */
+  display: none;
   width: 0;
   height: 0;
 }
 
-/* Remove vendor branding attribution logo */
+/* Sembunyikan watermark bawaan chart & overlay dev Next.js. */
 #tv-attr-logo,
-a#tv-attr-logo {
-  display: none !important;
-  visibility: hidden !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-/* Overlay dev-tools Next.js (tombol mengambang) tidak boleh menutupi footer
-   terminal — sembunyikan agar status strip institusional tetap bersih. */
+a#tv-attr-logo,
 nextjs-portal,
 [data-nextjs-dev-indicator],
 [data-nextjs-toast] {
   display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }

@@ -2,16 +2,15 @@
  * candle-cache — adapter tipis di atas candle-repository (satu engine deep).
  *
  * Seluruh mesin candle (parser CSV kanonik, cache file TTL 5 menit + mtime,
- * agregasi 4h/1D, subdivisi estimasi H1, resolusi window, fallback sintetis)
- * tinggal di packages/financial-clients/src/candle-repository.ts. Di sini
- * hanya tersisa pemetaan bentuk response web lama (symbol/count/estimatedCount/
- * disclaimer) di atas `fetchExpertCandles` — jalur CSV LOKAL langsung baca
- * file, bukan proxy ke apps/api (yang lambat ~5s TiDB), jadi fallback chart
- * tetap cepat saat API utama timeout.
+ * agregasi 4h/1D, subdivisi estimasi H1, resolusi window) tinggal di
+ * packages/financial-clients/src/candle-repository.ts. Di sini hanya tersisa
+ * pemetaan bentuk response web lama (symbol/count/estimatedCount/disclaimer)
+ * di atas `fetchExpertCandles` — jalur CSV LOKAL langsung baca file, bukan
+ * proxy ke apps/api (yang lambat ~5s TiDB), jadi fallback chart tetap cepat
+ * saat API utama timeout.
  *
- * Kosakata provenance TUNGGAL: 'deriv-cfd' | 'csv-historical' | 'simulated'.
- * Kosakata lama 'real'/'estimated'/'unknown' dihapus — market-chart tidak
- * perlu lagi menerjemahkan antar dua kosakata.
+ * Kosakata provenance TUNGGAL: 'deriv-cfd' | 'csv-historical'. Tanpa data
+ * nyata -> count 0 (UI menampilkan state "belum tersedia"), bukan sintetis.
  *
  * Duplikat parser/aggregate/subdivide/binarySearch + state global
  * getLastCachedPrice/getLastCandleSource dihapus (deletion test: 0 pemanggil).
@@ -80,10 +79,6 @@ export async function getCandles(
   const safeLimit = clampLimit(limit);
   const candles = await fetchExpertCandles(tf as Timeframe, safeLimit, to);
 
-  // Sintetis hanya bila SELURUH bar ditandai isSimulated (kontrak engine).
-  const isSimulated = candles.length > 0 && candles.every((c) => c.isSimulated === true);
-  const source: CandleSource = isSimulated ? "simulated" : "csv-historical";
-
   const data: CandleData[] = candles.map((c) => ({
     timestampUtc: c.timestampUtc,
     open: c.open,
@@ -98,7 +93,7 @@ export async function getCandles(
     timeframe: tf,
     count: data.length,
     data,
-    source,
+    source: "csv-historical",
     estimatedCount: 0,
     disclaimer: CANDLE_SERIES_DISCLAIMER,
   };

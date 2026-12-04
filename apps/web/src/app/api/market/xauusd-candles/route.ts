@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 const API_BASE =
   process.env.API_INTERNAL_URL ?? `http://localhost:${process.env.PORT_API ?? "4000"}`;
 
-const API_TIMEOUT_MS = 8000;
+const API_TIMEOUT_MS = 12000;
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
