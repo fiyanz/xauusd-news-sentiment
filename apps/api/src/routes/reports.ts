@@ -43,7 +43,6 @@ const reportsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fa
       };
     }
 
-    const isSimulated = candles.every((candle) => candle.isSimulated === true);
     const first = candles[0]!;
     const last = candles[candles.length - 1]!;
     const high = Math.max(...candles.map((candle) => candle.high));
@@ -58,11 +57,7 @@ const reportsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fa
     const lines: string[] = [];
     lines.push(`# Ringkasan Harian Pasar Emas (XAUUSD) — ${now}`);
     lines.push("");
-    lines.push(
-      `> Sumber harga: ${
-        isSimulated ? "CANDLE SINTETIS (dataset historis tidak tersedia)" : "dataset historis XAUUSD H1"
-      }.`
-    );
+    lines.push(`> Sumber harga: dataset historis XAUUSD H1.`);
     lines.push("");
     lines.push("## 1. Pergerakan Harga (7 hari terakhir)");
     lines.push(
@@ -106,7 +101,7 @@ const reportsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fa
       status: "ok",
       markdownContent: lines.join("\n"),
       sources: {
-        candles: isSimulated ? "simulated" : "expert-dataset-h1",
+        candles: "expert-dataset-h1",
         calendar: events.length > 0 ? "economic_calendar_enriched.csv" : "unavailable",
         cot: cot ? "cftc.gov/dea/newcot/deafut.txt" : "unavailable",
       },

@@ -169,6 +169,23 @@ describe("getCandles: jalur DB (adapter in-memory)", () => {
     ]);
   });
 
+  it("menyaring csv-historical yang terselip di dalam rentang deriv-cfd (anti lompatan basis harga)", async () => {
+    const rows = [
+      dbRow("4h", 1794000000, "csv-historical"), // sebelum deriv pertama -> dipertahankan
+      dbRow("4h", 1795000000, "deriv-cfd"),
+      dbRow("4h", 1795014400, "csv-historical"), // terselip di break Minggu -> disaring
+      dbRow("4h", 1795028800, "deriv-cfd"),
+    ];
+    const { port } = dbFixture(rows);
+    const res = await getCandles("4h", 1000, undefined, { db: port, csv: CSV_EMPTY });
+
+    expect(res.data.map((r) => r.timestampUtc)).toEqual([
+      1794000000,
+      1795000000,
+      1795028800,
+    ]);
+  });
+
   it("pagination to= di DB bersifat INKLUSIF (baris tepat di to ikut)", async () => {
     const rows = [0, 1, 2, 3].map((i) => dbRow("1h", 1420056000 + i * 3600, "csv-historical", i));
     const { port } = dbFixture(rows);
@@ -309,51 +326,30 @@ describe("getCandles: fallback CSV (DB kosong/mati)", () => {
   });
 });
 
-describe("getCandles: kosong semua -> sintetis berlabel", () => {
-  it("DB kosong + CSV kosong -> simulated, deterministik dengan now/random inject", async () => {
+describe("getCandles: kosong semua -> unavailable (tanpa data karangan)", () => {
+  it("DB kosong + CSV kosong -> window kosong, status unavailable", async () => {
     const res = await getCandles("15m", 10, undefined, {
       db: DB_EMPTY,
       csv: CSV_EMPTY,
-      now: () => 1700000000,
-      random: () => 0.5,
     });
 
-    expect(res.count).toBe(11); // generator lama: limit + 1 bar (dipertahankan)
-    expect(res.source).toBe("simulated");
-    expect(res.isSimulated).toBe(true);
-    expect(res.status).toBe("simulated");
-    expect(res.data[0]).toEqual({
-      symbol: "XAUUSD",
-      timeframe: "15m",
-      timestampUtc: 1700000000 - 10 * 900,
-      open: 4122.75,
-      high: 4123.82,
-      low: 4121.75,
-      close: 4122.82,
-      volume: 500,
-      source: "simulated",
-    });
-    expect(res.data[10]!.timestampUtc).toBe(1700000000);
-    expect(res.data.every((r) => r.source === "simulated")).toBe(true);
+    expect(res.count).toBe(0);
+    expect(res.data).toEqual([]);
+    expect(res.isSimulated).toBe(false);
+    expect(res.status).toBe("unavailable");
   });
 });
 
 describe("fetchExpertCandles: jalur CSV tanpa DB (delegate FinancialClient)", () => {
-  it("CSV ada -> OHLCV tanpa isSimulated", async () => {
+  it("CSV ada -> OHLCV nyata", async () => {
     const candles = await fetchExpertCandles("1h", 3, undefined, { csv: csvFixture(H1_CSV) });
     expect(candles).toHaveLength(3);
-    expect(candles.every((c) => c.isSimulated === undefined)).toBe(true);
     expect(candles[2]!.timestampUtc).toBe(H1_BARS[7]!.ts);
   });
 
-  it("CSV kosong -> sintetis selalu isSimulated: true", async () => {
-    const candles = await fetchExpertCandles("1h", 5, undefined, {
-      csv: CSV_EMPTY,
-      now: () => 1700000000,
-      random: () => 0.5,
-    });
-    expect(candles).toHaveLength(6);
-    expect(candles.every((c) => c.isSimulated === true)).toBe(true);
+  it("CSV kosong -> [] (kontrak unavailable, bukan data karangan)", async () => {
+    const candles = await fetchExpertCandles("1h", 5, undefined, { csv: CSV_EMPTY });
+    expect(candles).toEqual([]);
   });
 });
 

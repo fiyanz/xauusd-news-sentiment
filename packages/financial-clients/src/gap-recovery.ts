@@ -102,7 +102,7 @@ export async function healCandleGap(
     return { tf, filled: 0, gapSeconds, pages: 0, caughtUp: true, stoppedReason: "no-gap" };
   }
 
-  const needed = Math.ceil((currentBucket - maxTs) / granularity) + 1;
+  const needed = Math.ceil((currentBucket - maxTs) / granularity) + 2;
   let end: number | "latest" = "latest";
   let filled = 0;
   let pages = 0;
@@ -119,11 +119,14 @@ export async function healCandleGap(
     }
 
     const oldest = Math.min(...candles.map((c) => c.epoch));
-    const newRows = candles.filter((c) => c.epoch > maxTs).map((c) => toRow(tf, c));
+    // Pakai >= maxTs agar candle terakhir yang sebelumnya tersimpan saat masih
+    // terbuka (belum close) ikut di-refresh dengan OHLC finalnya, bukan beku
+    // setengah jadi yang memicu gap antar-candle di chart.
+    const newRows = candles.filter((c) => c.epoch >= maxTs).map((c) => toRow(tf, c));
     filled += await ports.db.upsertCandles(newRows);
 
     // Sudah mencapai data tersimpan -> gap tertutup.
-    if (oldest <= maxTs + granularity) {
+    if (oldest <= maxTs) {
       caughtUp = true;
       break;
     }

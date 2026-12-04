@@ -27,7 +27,7 @@ export interface EconomicCalendarRaw {
 
 /**
  * Candle XAUUSD (tipe didefinisikan di candle-repository, di-re-export di sini).
- * `isSimulated: true` menandai candle sintetis — bukan data pasar nyata.
+ * Hanya data nyata / estimasi berlabel — tidak ada lagi candle sintetis.
  */
 export type { XauusdCandle } from "./candle-repository.js";
 

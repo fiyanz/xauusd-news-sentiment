@@ -2,12 +2,14 @@
  * candle-repository — modul deep untuk jalur data candle XAUUSD.
  *
  * SATU interface kecil (`getCandles`) menyembunyikan seluruh resolusi:
- *   DB (price_candles) -> CSV expert (H1/intraday) -> estimasi H1 -> sintetis,
+ *   DB (price_candles) -> CSV expert (H1/intraday) -> estimasi H1 -> kosong,
  * plus pelabelan provenance dan bentuk response API.
  *
- * Kosakata provenance TUNGGAL: 'deriv-cfd' | 'csv-historical' | 'simulated'.
+ * Kosakata provenance TUNGGAL: 'deriv-cfd' | 'csv-historical'.
  * (Kosakata lama 'real'/'estimated'/'unknown' sudah dihapus — estimasi H1
- * tetap dilabeli 'csv-historical' di response API, persis perilaku lama.)
+ * tetap dilabeli 'csv-historical' di response API, persis perilaku lama.
+ * Sintetis/random-walk dihapus: bila tidak ada data nyata, response kosong
+ * + status "unavailable" — bukan angka karangan.)
  *
  * Ports & adapters (seam nyata, dua adapter per seam):
  * - DB port  : produksi = adapter drizzle (di-inject apps/api),
@@ -31,7 +33,7 @@ import { COMPLIANCE_DISCLAIMER_FR10 } from "@repo/types";
 // ---------------------------------------------------------------------------
 
 /** Satu kosakata provenance untuk seluruh sistem. */
-export type CandleProvenance = "deriv-cfd" | "csv-historical" | "simulated";
+export type CandleProvenance = "deriv-cfd" | "csv-historical";
 
 /**
  * Baris candle dari DB. Kolom tambahan (mis. `id`) diteruskan apa adanya
@@ -79,10 +81,6 @@ export interface CandleRepositoryPorts {
   csv?: CsvSeriesAdapter;
   /** Direktori data expert untuk kandidat path CSV (default EXTERNAL_DATA_DIR). */
   expertDataDir?: string;
-  /** Jam epoch detik untuk generator sintetis (default Date.now). */
-  now?: () => number;
-  /** RNG untuk generator sintetis (default Math.random). */
-  random?: () => number;
 }
 
 /** Bentuk response endpoint /api/v1/market/xauusd/candles — PERSIS kontrak lama. */
@@ -92,20 +90,17 @@ export interface CandleWindow {
   data: StoredCandleRow[];
   source: CandleProvenance;
   isSimulated: boolean;
-  status: "ok" | "simulated" | "unavailable";
+  status: "ok" | "unavailable";
   disclaimer: string;
 }
 
-/**
- * Candle XAUUSD. `isSimulated: true` menandai candle sintetis yang digenerate
- * ketika dataset historis tidak tersedia — bukan data pasar nyata.
- */
-export type XauusdCandle = OHLCV & { isSimulated?: boolean };
+export type XauusdCandle = OHLCV;
 
 /**
  * Interface utama: window candle untuk API.
- * Resolusi DB-first -> CSV -> estimasi H1 -> sintetis; source top-level =
- * source baris terbaru dalam window (perilaku lama API, dipertahankan).
+ * Resolusi DB-first -> CSV -> estimasi H1 -> kosong (status "unavailable");
+ * source top-level = source baris terbaru dalam window (perilaku lama API,
+ * dipertahankan). `isSimulated` selalu false sejak jalur sintetis dihapus.
  */
 export async function getCandles(
   tf: Timeframe,
@@ -121,6 +116,16 @@ export async function getCandles(
   if (ports.db) {
     try {
       data = await ports.db.queryCandles(tf, limit, to);
+      // Cegah baris csv-historical (mis. yfinance GC=F di slot break Minggu
+      // 20:00 UTC) menyelip di antara bar deriv-cfd dengan selisih basis harga
+      // yang membuat chart 4h/1h tampak melompat tajam. Baris csv-historical
+      // tetap dipertahankan murni sebelum bar deriv-cfd pertama.
+      const firstDeriv = data.find((r) => r.source === "deriv-cfd");
+      if (firstDeriv) {
+        data = data.filter(
+          (r) => r.source === "deriv-cfd" || r.timestampUtc < firstDeriv.timestampUtc
+        );
+      }
       if (data.length > 0) {
         // Badge jujur: top-level source = source baris terbaru dalam window
         // (window recent -> deriv-cfd; window lama -> csv-historical).
@@ -133,11 +138,11 @@ export async function getCandles(
     }
   }
 
-  // 2. Fallback CSV historis bila DB kosong/mati. Synthetic selalu ditandai.
+  // 2. Fallback CSV historis bila DB kosong/mati. Tidak ada lagi jalur
+  // sintetis: tanpa data nyata -> window kosong + status "unavailable".
   if (data.length === 0) {
     const fallback = await fetchExpertCandles(tf, limit, to, ports);
-    isSimulated = fallback.length > 0 && fallback.every((c) => c.isSimulated === true);
-    source = isSimulated ? "simulated" : "csv-historical";
+    source = "csv-historical";
     data = fallback.map((c) => ({
       symbol: c.symbol,
       timeframe: c.timeframe,
@@ -157,15 +162,16 @@ export async function getCandles(
     data,
     source,
     isSimulated,
-    status: data.length === 0 ? "unavailable" : isSimulated ? "simulated" : "ok",
+    status: data.length === 0 ? "unavailable" : "ok",
     disclaimer: COMPLIANCE_DISCLAIMER_FR10,
   };
 }
 
 /**
- * Jalur CSV saja (tanpa DB): CSV expert -> estimasi H1 -> sintetis.
+ * Jalur CSV saja (tanpa DB): CSV expert -> estimasi H1 -> kosong.
  * Dipakai FinancialClient.fetchXauusdCandles (latest, event-study, daily
- * report, worker) — perilaku lama dipertahankan persis.
+ * report, worker). Tanpa data nyata -> [] (kontrak unavailable), bukan
+ * generator acak.
  */
 export async function fetchExpertCandles(
   timeframe: Timeframe = "15m",
@@ -174,18 +180,8 @@ export async function fetchExpertCandles(
   ports: Omit<CandleRepositoryPorts, "db"> = {}
 ): Promise<XauusdCandle[]> {
   const csv = ports.csv ?? createFileCsvAdapter(ports.expertDataDir);
-  const realCandles = await resolveCsvWindow(timeframe, limit, to, csv);
-  if (realCandles.length > 0) {
-    // Data historis nyata (atau estimasi H1 berlabel) — tanpa isSimulated.
-    return realCandles;
-  }
-  // Fallback synthetic generator — SELALU ditandai isSimulated: true.
-  return generateSimulatedCandles(
-    timeframe,
-    limit,
-    ports.now ?? (() => Math.floor(Date.now() / 1000)),
-    ports.random ?? Math.random
-  );
+  // Data historis nyata (atau estimasi H1 berlabel) — atau [] bila tak ada.
+  return resolveCsvWindow(timeframe, limit, to, csv);
 }
 
 // ---------------------------------------------------------------------------
@@ -516,59 +512,6 @@ export async function resolveCsvWindow(
   }
 
   return targetSeries.slice(-limit);
-}
-
-/** Generator sintetis (fallback terakhir) — selalu berlabel isSimulated. */
-function generateSimulatedCandles(
-  timeframe: Timeframe,
-  limit: number,
-  now: () => number,
-  random: () => number
-): XauusdCandle[] {
-  const nowSec = now();
-  const intervalSec =
-    timeframe === "1m"
-      ? 60
-      : timeframe === "5m"
-      ? 300
-      : timeframe === "15m"
-      ? 900
-      : timeframe === "30m"
-      ? 1800
-      : timeframe === "1h"
-      ? 3600
-      : timeframe === "4h"
-      ? 14400
-      : 86400;
-
-  const basePrice = 4122.75;
-  const candles: XauusdCandle[] = [];
-
-  let curClose = basePrice;
-  for (let i = limit; i >= 0; i--) {
-    const ts = nowSec - i * intervalSec;
-    const variation = (random() - 0.48) * 3.5;
-    const open = curClose;
-    const close = Number((open + variation).toFixed(2));
-    const high = Number((Math.max(open, close) + random() * 2.0).toFixed(2));
-    const low = Number((Math.min(open, close) - random() * 2.0).toFixed(2));
-    const volume = Math.floor(random() * 800) + 100;
-
-    curClose = close;
-    candles.push({
-      symbol: "XAUUSD",
-      timeframe,
-      timestampUtc: ts,
-      open,
-      high,
-      low,
-      close,
-      volume,
-      isSimulated: true,
-    });
-  }
-
-  return candles;
 }
 
 // ---------------------------------------------------------------------------

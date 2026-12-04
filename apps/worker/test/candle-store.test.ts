@@ -64,15 +64,15 @@ function row(
 }
 
 describe("candle-store: guard provenance (tidak saling timpa)", () => {
-  it("csv/simulated tidak menimpa baris lama meski policy refresh; deriv-cfd boleh upgrade csv", async () => {
+  it("csv tidak menimpa baris lama meski policy refresh; deriv-cfd boleh upgrade csv", async () => {
     const derivRow: StoredWithId = { ...row("15m", 1000), id: "XAUUSD_15m_1000" };
     const csvRow: StoredWithId = { ...row("1h", 2000, "csv-historical", 9), id: "XAUUSD_1h_2000" };
     const port = memPort([derivRow, csvRow]);
     const store = createCandleStore(port);
 
-    // CSV + sintetis meminta refresh -> tetap tidak boleh menimpa Deriv recent.
+    // Baris non-deriv meminta refresh -> tetap tidak boleh menimpa Deriv recent.
     await store.upsertPriceCandles(
-      [row("15m", 1000, "csv-historical", 99), row("15m", 1000, "simulated", 98)],
+      [row("15m", 1000, "csv-historical", 99), row("15m", 1000, "csv-historical", 98)],
       "refresh"
     );
     expect(port.rows.get("XAUUSD_15m_1000")?.source).toBe("deriv-cfd");

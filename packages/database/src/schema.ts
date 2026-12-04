@@ -41,7 +41,8 @@ export const priceCandles = pgTable(
     close: doublePrecision("close").notNull(),
     volume: doublePrecision("volume").notNull().default(0),
     // Provenance jujur: 'deriv-cfd' (candle Deriv real), 'csv-historical'
-    // (CSV historis 2010+), 'simulated' (sintetis, selalu ditandai).
+    // (CSV historis 2010+). Nilai 'simulated' pernah dipakai untuk candle
+    // sintetis — jalur itu sudah dihapus, tidak ada yang menulis lagi.
     // Default melabeli baris Deriv yang sudah ada sebelum kolom ini dibuat.
     source: text("source").notNull().default("deriv-cfd"),
   },

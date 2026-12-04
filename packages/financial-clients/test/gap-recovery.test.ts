@@ -124,4 +124,29 @@ describe("healCandleGap", () => {
     expect(second.filled).toBe(0);
     expect(second.caughtUp).toBe(true);
   });
+
+  it("me-refresh candle maxTs yang tadinya tersimpan setengah jadi (sebelum close)", async () => {
+    const maxTs = BUCKET - 2 * GRAN;
+    const partialRow: StoredCandleRow = {
+      symbol: "XAUUSD",
+      timeframe: "1h",
+      timestampUtc: maxTs,
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100.2,
+      volume: 0,
+      source: "deriv-cfd",
+    };
+    const db = memDb([partialRow]);
+    const finalSeries = series(maxTs - GRAN, BUCKET, GRAN).map((c) =>
+      c.epoch === maxTs ? { ...c, open: 100, high: 105, low: 95, close: 96 } : c
+    );
+    const deriv = fakeDeriv(finalSeries);
+    const res = await healCandleGap({ symbol: "frxXAUUSD", tf: "1h", granularity: GRAN }, { db, deriv, now: () => NOW });
+    expect(res.filled).toBe(2);
+    const refreshed = db.rows.find((r) => r.timestampUtc === maxTs);
+    expect(refreshed?.close).toBe(96);
+    expect(refreshed?.low).toBe(95);
+  });
 });

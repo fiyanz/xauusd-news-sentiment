@@ -1,6 +1,14 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { FinancialClient, DerivClient } from "@repo/financial-clients";
-import { db, sql, eventTypes, economicReleases, eventReactions } from "@repo/database";
+import {
+  db,
+  sql,
+  eventTypes,
+  economicReleases,
+  eventReactions,
+  collectionLogs,
+} from "@repo/database";
 import {
   runEventStudy,
   type EventStudyPorts,
@@ -35,6 +43,35 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Catat log eksekusi pipeline ke collection_logs (FR-09); kegagalan log tidak menghentikan worker. */
+async function logCollectionRun(
+  sourceName: string,
+  jobType: string,
+  status: "SUCCESS" | "PARTIAL" | "FAILED",
+  rowsInserted: number,
+  executionMs: number,
+  errorLog: string | null = null
+): Promise<void> {
+  try {
+    await db.insert(collectionLogs).values({
+      id: `log-${crypto.randomUUID()}`,
+      sourceName,
+      jobType,
+      status,
+      rowsInserted,
+      executionMs: Math.max(0, Math.round(executionMs)),
+      errorLog,
+      executedAtUtc: Math.floor(Date.now() / 1000),
+    });
+  } catch (error) {
+    console.warn(
+      `[Worker] Gagal menulis collection_logs (${sourceName}): ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+}
+
 /** Tulis timestamp epoch ms tiap akhir cycle job (kegagalan tidak menghentikan worker). */
 function writeHeartbeat(): void {
   try {
@@ -52,7 +89,7 @@ function writeHeartbeat(): void {
  * berjalan di service -> tetap tunggu sampai selesai. Prediksi akhir dibaca
  * dari GET /prediction (tidak lagi dari file).
  */
-async function syncSentimentPipeline(): Promise<void> {
+async function syncSentimentPipeline(): Promise<{ status: "SUCCESS" | "FAILED"; error?: string }> {
   try {
     const res = await fetch(`${SENTIMENT_SERVICE_URL}/sync`, {
       method: "POST",
@@ -61,22 +98,23 @@ async function syncSentimentPipeline(): Promise<void> {
     if (res.status === 409) {
       console.log("[Worker] Sentiment sync sudah berjalan (409) — menunggu selesai.");
     } else if (!res.ok) {
-      console.warn(`[Worker] POST /sync ditolak sentiment service: HTTP ${res.status}.`);
-      return;
+      const msg = `POST /sync ditolak sentiment service: HTTP ${res.status}.`;
+      console.warn(`[Worker] ${msg}`);
+      return { status: "FAILED", error: msg };
     } else {
       console.log(`[Worker] Sentiment sync diterima service (HTTP ${res.status}).`);
     }
   } catch (error) {
-    console.warn(
-      `[Worker] Sentiment service tidak bisa dihubungi (${SENTIMENT_SERVICE_URL}): ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
-    return;
+    const msg = `Sentiment service tidak bisa dihubungi (${SENTIMENT_SERVICE_URL}): ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+    console.warn(`[Worker] ${msg}`);
+    return { status: "FAILED", error: msg };
   }
 
   const deadline = Date.now() + SYNC_TIMEOUT_MS;
   let finished = false;
+  let syncError: string | undefined;
   while (Date.now() < deadline) {
     await sleep(SYNC_POLL_INTERVAL_MS);
     try {
@@ -88,9 +126,8 @@ async function syncSentimentPipeline(): Promise<void> {
       if (!status.running) {
         finished = true;
         if (status.last_result === "error") {
-          console.warn(
-            `[Worker] Sentiment sync selesai dengan error: ${status.last_error ?? "tidak diketahui"}`
-          );
+          syncError = status.last_error ?? "tidak diketahui";
+          console.warn(`[Worker] Sentiment sync selesai dengan error: ${syncError}`);
         } else {
           console.log("[Worker] Sentiment sync selesai.");
         }
@@ -101,7 +138,8 @@ async function syncSentimentPipeline(): Promise<void> {
     }
   }
   if (!finished) {
-    console.warn("[Worker] Sentiment sync melewati batas 20 menit — lanjut tanpa menunggu.");
+    syncError = "Sentiment sync melewati batas 20 menit.";
+    console.warn(`[Worker] ${syncError} — lanjut tanpa menunggu.`);
   }
 
   // Log prediksi terbaru dari service (bukan baca file lagi).
@@ -127,6 +165,7 @@ async function syncSentimentPipeline(): Promise<void> {
       `[Worker] GET /prediction gagal: ${error instanceof Error ? error.message : String(error)}`
     );
   }
+  return syncError ? { status: "FAILED", error: syncError } : { status: "SUCCESS" };
 }
 
 const DERIV_APP_ID = process.env.DERIV_APP_ID ?? "";
@@ -138,17 +177,19 @@ const DERIV_SYMBOL = "frxXAUUSD";
  * Deriv candles tidak membawa volume -> 0 (tidak diketahui), bukan angka karangan.
  * Gagal per timeframe tidak menggagalkan job lain.
  */
-async function syncDerivCandles(): Promise<void> {
+async function syncDerivCandles(): Promise<{ filled: number; skipped: boolean }> {
   if (!DERIV_APP_ID) {
     console.warn("[Worker] DERIV_APP_ID kosong — candle Deriv dilewati.");
-    return;
+    return { filled: 0, skipped: true };
   }
 
   const deriv = new DerivClient({ appId: DERIV_APP_ID, symbol: DERIV_SYMBOL });
   try {
     // Gap-healing sadar-gap: tutup bolong candle akibat server mati/reconnect
     // (MAX(timestamp_utc) deriv-cfd -> now) sebelum live lanjut. Lihat candle-gap-service.
-    await healAllCandleGaps(deriv, DERIV_SYMBOL);
+    const results = await healAllCandleGaps(deriv, DERIV_SYMBOL);
+    const filled = results.reduce((sum, r) => sum + (r.filled ?? 0), 0);
+    return { filled, skipped: false };
   } finally {
     deriv.close();
   }
@@ -258,12 +299,35 @@ async function runIngestionJob() {
 
   try {
     // 0. Candle historis Deriv (15m/30m/1h/4h) -> price_candles
-    await syncDerivCandles();
+    const tDeriv = Date.now();
+    try {
+      const derivRes = await syncDerivCandles();
+      await logCollectionRun(
+        "deriv-cfd",
+        "CANDLE_GAP_HEAL",
+        derivRes.skipped ? "PARTIAL" : "SUCCESS",
+        derivRes.filled,
+        Date.now() - tDeriv,
+        derivRes.skipped ? "DERIV_APP_ID kosong" : null
+      );
+    } catch (error) {
+      await logCollectionRun(
+        "deriv-cfd",
+        "CANDLE_GAP_HEAL",
+        "FAILED",
+        0,
+        Date.now() - tDeriv,
+        error instanceof Error ? error.message : String(error)
+      );
+      throw error;
+    }
 
     // 1. Ingest Economic Calendar
+    const tCal = Date.now();
     console.log("[Worker] Fetching economic calendar events...");
     const releases = await client.fetchEconomicCalendar();
     console.log(`[Worker] Synced ${releases.length} economic releases.`);
+    await logCollectionRun("economic-calendar", "CALENDAR_SYNC", "SUCCESS", releases.length, Date.now() - tCal);
 
     // 2. Event study per kode HIGH-impact di seam runEventStudy (core-analytics):
     // stdDev NYATA dari kalender (bukan 0.2 hardcoded) + window candle 15m
@@ -271,6 +335,8 @@ async function runIngestionJob() {
     // Hasil dipersist ke event_types/economic_releases/event_reactions.
     // Catatan: tulis candle 15m CSV/sintetis (step-1 lama) DIHAPUS — 15m/30m
     // Deriv-only; jalur tulis price_candles kini satu pintu di candle-store.
+    const tStudy = Date.now();
+    let totalStudyRows = 0;
     const studyCodes = [
       ...new Set(
         releases
@@ -284,41 +350,78 @@ async function runIngestionJob() {
       },
       calendar: { fetchReleases: async () => releases },
     };
+    let studyErrors = 0;
     for (const code of studyCodes) {
       try {
         const report = await runEventStudy(code, studyPorts);
         const persisted = await persistEventStudy(report);
+        totalStudyRows += persisted.releases + persisted.reactions;
         console.log(
           `[Worker] Event Study [${code}]: Surprise Z=${report.surprise?.zScore ?? "n/a"} (stdDev nyata kalender), ` +
             `Consistency=${report.aggregatedStats?.directionalConsistency ?? 0}% | ` +
             `persist ${persisted.releases} rilis + ${persisted.reactions} reaksi`
         );
       } catch (error) {
+        studyErrors++;
         console.warn(
           `[Worker] Event study ${code} gagal: ${error instanceof Error ? error.message : String(error)}`
         );
       }
     }
+    await logCollectionRun(
+      "event-study",
+      "EVENT_STUDY",
+      studyErrors > 0 ? "PARTIAL" : "SUCCESS",
+      totalStudyRows,
+      Date.now() - tStudy,
+      studyErrors > 0 ? `${studyErrors} event code gagal` : null
+    );
 
     // 3. Ingest COT Report
+    const tCot = Date.now();
     const cot = await client.fetchLatestCOTReport();
     console.log(
       cot
         ? `[Worker] Synced CFTC COT Report: Net Long Managed Money = ${cot.netPosition} contracts.`
         : "[Worker] CFTC COT Report unavailable (sumber CFTC tidak bisa diakses)."
     );
+    await logCollectionRun(
+      "cftc-cot",
+      "COT_SYNC",
+      cot ? "SUCCESS" : "FAILED",
+      cot ? 1 : 0,
+      Date.now() - tCot,
+      cot ? null : "sumber CFTC tidak bisa diakses"
+    );
 
     // 4. Trigger Macro-Sentiment & Price Pipeline Sync via HTTP sentiment service
+    const tSent = Date.now();
     console.log("[Worker] Running Macro-Sentiment Pipeline Sync (HTTP)...");
-    await syncSentimentPipeline();
+    const sentRes = await syncSentimentPipeline();
+    await logCollectionRun(
+      "sentiment-service",
+      "SENTIMENT_SYNC",
+      sentRes.status,
+      sentRes.status === "SUCCESS" ? 1 : 0,
+      Date.now() - tSent,
+      sentRes.error ?? null
+    );
 
     // 5. Ingest corpus berita ke news_articles (watermark + batch 1000, dedup url)
+    const tNews = Date.now();
     try {
-      await ingestNewsCorpus();
-    } catch (error) {
-      console.warn(
-        `[Worker] Ingest news corpus gagal: ${error instanceof Error ? error.message : String(error)}`
+      const newsRes = await ingestNewsCorpus();
+      await logCollectionRun(
+        "news-corpus",
+        "NEWS_INGEST",
+        "SUCCESS",
+        newsRes.inserted,
+        Date.now() - tNews
       );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn(`[Worker] Ingest news corpus gagal: ${msg}`);
+      await logCollectionRun("news-corpus", "NEWS_INGEST", "FAILED", 0, Date.now() - tNews, msg);
     }
 
     const duration = Date.now() - start;
@@ -329,6 +432,24 @@ async function runIngestionJob() {
 }
 
 let isJobRunning = false;
+let isCandleTailRunning = false;
+
+async function scheduleTailCandleSync() {
+  if (!isJobRunning && !isCandleTailRunning) {
+    isCandleTailRunning = true;
+    try {
+      await syncDerivCandles();
+      writeHeartbeat();
+    } catch (err) {
+      console.warn(
+        `[Worker] Fast candle tail sync gagal: ${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      isCandleTailRunning = false;
+    }
+  }
+  setTimeout(scheduleTailCandleSync, 60_000);
+}
 
 async function scheduleNextJob() {
   if (isJobRunning) {
@@ -347,5 +468,6 @@ async function scheduleNextJob() {
   }
 }
 
-// Run immediately on start, then recursively schedule with safe cadence
-await scheduleNextJob();
+// Jalankan job utama + siklus sinkronisasi candle cepat tiap 60 detik.
+void scheduleNextJob();
+setTimeout(scheduleTailCandleSync, 60_000);

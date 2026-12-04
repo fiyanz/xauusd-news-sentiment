@@ -96,6 +96,87 @@ const analyticsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (
       disclaimer: COMPLIANCE_DISCLAIMER_FR10,
     };
   });
+
+  fastify.get("/api/v1/analytics/significance", async () => {
+    try {
+      const res = await fetch(`${SENTIMENT_SERVICE_URL}/significance`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) {
+        const significance = (await res.json()) as Record<string, unknown>;
+        return {
+          status: "ok",
+          significance,
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+    } catch {
+      // Service mati/timeout/rusak -> unavailable, bukan angka karangan.
+    }
+
+    return {
+      status: "unavailable",
+      reason: "Laporan signifikansi model belum tersedia dari sentiment service.",
+      significance: null,
+      disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+    };
+  });
+
+  fastify.post<{
+    Body: {
+      title?: string;
+      summary?: string;
+      current_gold_price?: number;
+      articles?: Array<{ title?: string; summary?: string; sentiment_score?: number }>;
+    };
+  }>("/api/v1/analytics/predict-news", async (request, reply) => {
+    const body = request.body ?? {};
+    const hasSingle =
+      (typeof body.title === "string" && body.title.trim().length > 0) ||
+      (typeof body.summary === "string" && body.summary.trim().length > 0);
+    const hasList =
+      Array.isArray(body.articles) &&
+      body.articles.some(
+        (a) =>
+          (typeof a?.title === "string" && a.title.trim().length > 0) ||
+          (typeof a?.summary === "string" && a.summary.trim().length > 0)
+      );
+
+    if (!hasSingle && !hasList) {
+      return reply.status(400).send({
+        status: "unavailable",
+        reason: "Minimal isi judul (title) atau ringkasan (summary) berita.",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      });
+    }
+
+    try {
+      const res = await fetch(`${SENTIMENT_SERVICE_URL}/predict/news`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const payload = (await res.json()) as Record<string, unknown>;
+      if (res.ok) {
+        return {
+          ...payload,
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+      return reply.status(res.status >= 400 ? res.status : 503).send({
+        ...payload,
+        status: "unavailable",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      });
+    } catch {
+      return reply.status(503).send({
+        status: "unavailable",
+        reason: "Sentiment service tidak dapat dihubungi untuk prediksi berita.",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      });
+    }
+  });
 };
 
 export default analyticsRoutes;

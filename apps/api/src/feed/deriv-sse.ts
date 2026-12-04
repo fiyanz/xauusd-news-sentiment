@@ -58,6 +58,16 @@ function startDeriv(): void {
 }
 
 /**
+ * Bagikan satu koneksi DerivClient milik API agar route candle bisa menarik
+ * bar terbaru langsung dari Deriv saat DB tertinggal tanpa membuka WS ganda.
+ */
+export function getSharedDerivClient(): DerivClient | null {
+  if (!DERIV_APP_ID) return null;
+  if (!derivClient) startDeriv();
+  return derivClient;
+}
+
+/**
  * Origin web yang diizinkan. Default localhost:3000; bisa daftar dipisah koma
  * via WEB_ORIGIN (mis. "http://localhost:3000,https://domain.com").
  */

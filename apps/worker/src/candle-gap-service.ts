@@ -132,6 +132,29 @@ export async function healAllCandleGaps(
         { db: dbPort, deriv: derivPort },
         { delayMs: opts.delayMs ?? 1200 }
       );
+      // Selalu refresh 3 candle terakhir agar candle yang masih terbuka saat
+      // cycle sebelumnya ikut diperbarui menjadi OHLC final (mencegah candle
+      // terlihat terpotong di chart).
+      try {
+        const tail = await deriv.fetchCandles(symbol, granularity, 3, "latest");
+        if (tail.length > 0) {
+          await dbPort.upsertCandles(
+            tail.map((c) => ({
+              symbol: "XAUUSD",
+              timeframe: tf,
+              timestampUtc: c.epoch,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+              volume: 0,
+              source: "deriv-cfd" as const,
+            }))
+          );
+        }
+      } catch {
+        // Refresh ekor bersifat best-effort; gap-healing utama sudah tercatat.
+      }
       const gapH = (res.gapSeconds / 3600).toFixed(1);
       console.log(
         `[GapHeal] ${tf}: +${res.filled} candle, gap ${gapH}j, ${res.pages} page, caughtUp=${res.caughtUp}${res.stoppedReason ? ` (${res.stoppedReason})` : ""}`
