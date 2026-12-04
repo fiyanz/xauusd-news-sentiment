@@ -15,6 +15,16 @@ the surprise is computed as ``actual - previous`` (method ``actual_minus_previou
 Rows that could not be filled from a real source are kept with null numeric
 fields and ``is_simulated = true`` (``source = "simulated"``) — never with
 invented numbers.
+
+Point-in-time convention: a monthly release *dated* in month M reports data for
+month M-1 (the 6-Nov NFP publishes October; the 13-Nov CPI publishes October).
+``actual`` therefore comes from the month *before* the event, which is exactly
+what that release announced — so a never-yet-released month leaves the row
+``unavailable/simulated`` and no future data is ever used. FOMC is the exception:
+it is a level decision read from the target range as of the meeting, so
+``surprise_val`` measures only the rate change. During a *hold* it is 0 — the
+dovish/hawkish tone (forward guidance) is intentionally NOT encoded; that is a
+known feature limitation, not a bug to "fix" by inventing a sentiment score.
 """
 
 import json
@@ -31,7 +41,16 @@ if sys.path and sys.path[0] == _script_dir:
 import pandas as pd
 import yaml
 
-from src.acquire.data_sources import fetch_bls_series, fetch_fred_series, utc_now
+from src.acquire.data_sources import (
+    _bls_to_frame,
+    _fred_to_frame,
+    _read_bls_cache,
+    _read_fred_cache,
+    bls_cache_name,
+    fetch_bls_series,
+    fetch_fred_series,
+    utc_now,
+)
 
 # BLS series -> event mapping. Unit is expressed as "index" (needs a derivative)
 # or "level" (already in reporting units).
@@ -75,7 +94,7 @@ EVENT_SERIES: dict[str, str] = {
 }
 
 EVENT_PARAMS = {
-    "Non-Farm Employment Change (NFP)": {"unit": "K", "std_dev": 55.0},
+    "Non-Farm Employment Change (NFP)": {"unit": "M", "std_dev": 0.055},
     "CPI m/m & y/y": {"unit": "%", "std_dev": 0.15},
     "Core CPI m/m": {"unit": "%", "std_dev": 0.10},
     "Core PCE Price Index": {"unit": "%", "std_dev": 0.12},
@@ -96,18 +115,53 @@ def load_config() -> dict:
 # --------------------------------------------------------------------------- #
 # Source loaders
 # --------------------------------------------------------------------------- #
-def _load_bls_monthly(series_id: str, start_year: int, end_year: int) -> tuple[dict, str]:
-    """Return {(year, month): value} plus a status string."""
-    df, status = fetch_bls_series(series_id, start_year, end_year)
+BLS_CACHE_MAX_AGE_HOURS = 20.0  # rilis BLS bulanan; cache boleh tertinggal max 1 hari
+FRED_CACHE_MAX_AGE_HOURS = 20.0  # FRED update harian; 20h cukup antara dua sync
+
+
+def _load_bls_monthly(
+    series_id: str,
+    start_year: int,
+    end_year: int,
+    cache_max_age_hours: float | None = BLS_CACHE_MAX_AGE_HOURS,
+) -> tuple[dict, str]:
+    """Return {(year, month): value} plus a status string.
+
+    Cache lebih tua dari ``cache_max_age_hours`` memicu fetch ulang (rilis BLS
+    baru tidak akan terbaca kalau tidak). Bila fetch gagal (jaringan/API),
+    cache STALE dipakai sebagai fallback — data nyata yang sudah turun, bukan
+    fabricated — dengan status ``ok (cache stale)`` agar baris tetap terisi.
+    """
+    df, status = fetch_bls_series(series_id, start_year, end_year, cache_max_age_hours=cache_max_age_hours)
     if df.empty:
+        stale = _read_bls_cache(bls_cache_name(series_id, start_year, end_year))
+        if stale:
+            return (
+                {(int(r.year), int(r.month)): float(r.value) for r in _bls_to_frame(stale, series_id).itertuples()},
+                "ok (cache stale)",
+            )
         return {}, status
     return {(int(r.year), int(r.month)): float(r.value) for r in df.itertuples()}, "ok"
 
 
-def _load_fred_monthly(series_id: str) -> tuple[dict, str]:
-    """Return {(year, month): value} for a monthly FRED series (e.g. PCEPILFE)."""
-    df, status = fetch_fred_series(series_id)
+def _load_fred_monthly(series_id: str, cache_max_age_hours: float | None = FRED_CACHE_MAX_AGE_HOURS) -> tuple[dict, str]:
+    """Return {(year, month): value} for a monthly FRED series (e.g. PCEPILFE).
+
+    Fallback ke cache stale saat fetch gagal (lihat ``_load_bls_monthly``).
+    """
+    df, status = fetch_fred_series(series_id, cache_max_age_hours=cache_max_age_hours)
     if df.empty:
+        stale = _read_fred_cache(f"fred_{series_id}.csv")
+        if stale:
+            frame = _fred_to_frame(stale, series_id)
+            return (
+                {
+                    (d.year, d.month): float(v)
+                    for d, v in zip(frame["observation_date"], frame["value"])
+                    if pd.notna(v)
+                },
+                "ok (cache stale)",
+            )
         return {}, status
     return {
         (d.year, d.month): float(v)
@@ -116,9 +170,13 @@ def _load_fred_monthly(series_id: str) -> tuple[dict, str]:
     }, "ok"
 
 
-def _load_fred_daily(series_id: str) -> tuple[dict, str]:
-    df, status = fetch_fred_series(series_id)
+def _load_fred_daily(series_id: str, cache_max_age_hours: float | None = FRED_CACHE_MAX_AGE_HOURS) -> tuple[dict, str]:
+    df, status = fetch_fred_series(series_id, cache_max_age_hours=cache_max_age_hours)
     if df.empty:
+        stale = _read_fred_cache(f"fred_{series_id}.csv")
+        if stale:
+            frame = _fred_to_frame(stale, series_id)
+            return {d.normalize(): float(v) for d, v in zip(frame["observation_date"], frame["value"])}, "ok (cache stale)"
         return {}, status
     return {d.normalize(): float(v) for d, v in zip(df["observation_date"], df["value"])}, "ok"
 
@@ -171,10 +229,22 @@ def enrich_economic_calendar(
     if not os.path.exists(raw_path):
         raise FileNotFoundError(f"Calendar source CSV not found: {raw_path}")
 
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
 
     print(f"[Calendar] Loading calendar from {raw_path}...")
     df = pd.read_csv(raw_path)
+    # Toleran nama kolom: file *raw* memakai ``timestamp``/``name``, sedangkan
+    # file *enriched* (self-bootstrap) memakai ``timestamp_utc``/``event_name``.
+    # Kedua varian diterima agar ``calendar_file_raw`` boleh menunjuk ke file
+    # enriched yang sudah ada (re-fetch actuals, tanpa file raw terpisah).
+    for src, dst in (("timestamp_utc", "timestamp"), ("event_name", "name")):
+        if src in df.columns and dst not in df.columns:
+            df = df.rename(columns={src: dst})
+    if "timestamp" not in df.columns or "name" not in df.columns:
+        raise ValueError(
+            f"Kolom wajib tidak ada di {raw_path}: perlu 'timestamp'/'timestamp_utc' "
+            "dan 'name'/'event_name'."
+        )
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
     df = df.sort_values("timestamp").reset_index(drop=True)
 
@@ -182,14 +252,17 @@ def enrich_economic_calendar(
     max_year = int(df["timestamp"].dt.year.max())
     start_year = start_year or min_year
     end_year = end_year or max_year
+    # Ref month = event month - 1, jadi ambang bawah fetch mundur 1 tahun agar
+    # event bulan Januari (ref = Des tahun sebelumnya) tetap terisi actual.
+    bls_start = start_year - 1
 
     # ---- Load sources once (cached) -------------------------------------- #
     statuses: dict[str, str] = {}
-    cpi_idx, s = _load_bls_monthly("CUSR0000SA0", start_year, end_year)
+    cpi_idx, s = _load_bls_monthly("CUSR0000SA0", bls_start, end_year)
     statuses["CUSR0000SA0"] = s
-    core_cpi_idx, s = _load_bls_monthly("CUSR0000SA0L1E", start_year, end_year)
+    core_cpi_idx, s = _load_bls_monthly("CUSR0000SA0L1E", bls_start, end_year)
     statuses["CUSR0000SA0L1E"] = s
-    nfp_level, s = _load_bls_monthly("CES0000000001", start_year, end_year)
+    nfp_level, s = _load_bls_monthly("CES0000000001", bls_start, end_year)
     statuses["CES0000000001"] = s
     pce_idx, s = _load_fred_monthly("PCEPILFE")
     statuses["PCEPILFE"] = s
@@ -204,6 +277,7 @@ def enrich_economic_calendar(
     print(f"[Calendar] FRED: {fred_status}")
 
     enriched_records: list[dict] = []
+    now_utc = pd.Timestamp.now(tz="UTC")
 
     for _, row in df.iterrows():
         name = str(row["name"]).strip()
@@ -219,26 +293,36 @@ def enrich_economic_calendar(
         previous = None
         source = "unavailable"
         unit = params["unit"]
+        is_future_event = ts > now_utc
 
-        if name in EVENT_SERIES:
+        # Point-in-time: rilis bulanan bertanggal di bulan M melaporkan data
+        # bulan M-1 (mis. NFP 6 Nov = data Okt). Jadi ``actual`` diambil dari
+        # bulan sebelum event — rilis itu sendiri yang mengumumkan angka itu,
+        # sehingga tidak pernah memakai data masa depan relatif terhadap event.
+        # Baris dengan jadwal ts > now_utc belum terjadi -> wajib actual = None.
+        data_year, data_month = (year, month - 1) if month > 1 else (year - 1, 12)
+        prev_year, prev_month = (data_year, data_month - 1) if data_month > 1 else (data_year - 1, 12)
+
+        if is_future_event:
+            source = "simulated"
+        elif name in EVENT_SERIES:
             series_id = EVENT_SERIES[name]
             meta = SERIES_REGISTRY[series_id]
             status = _series_status(series_id, statuses)
-            if status == "ok":
+            if status.startswith("ok"):
                 if series_id == "CUSR0000SA0":
-                    actual = _mom_pct(cpi_idx, year, month)
+                    actual = _mom_pct(cpi_idx, data_year, data_month)
                 elif series_id == "CUSR0000SA0L1E":
-                    actual = _mom_pct(core_cpi_idx, year, month)
+                    actual = _mom_pct(core_cpi_idx, data_year, data_month)
                 elif series_id == "CES0000000001":
-                    actual = nfp_level.get((year, month))
+                    actual = nfp_level.get((data_year, data_month))
                     if actual is not None:
                         actual = actual / SERIES_REGISTRY[series_id]["scale"]
                 elif series_id == "PCEPILFE":
-                    actual = _mom_pct(pce_idx, year, month)
+                    actual = _mom_pct(pce_idx, data_year, data_month)
 
                 if actual is not None:
                     source = f"{meta['source']}:{series_id}"
-                    prev_year, prev_month = (year, month - 1) if month > 1 else (year - 1, 12)
                     if series_id == "CES0000000001":
                         previous = nfp_level.get((prev_year, prev_month))
                         if previous is not None:

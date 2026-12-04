@@ -1,28 +1,28 @@
 {
-  "champion_name": "Ridge_Linear",
+  "champion_name": "LightGBM",
   "selection_method": "cv_mean_rank_ic",
-  "test_samples": 5192,
-  "hit_ratio_sig": 0.5202,
+  "test_samples": 5204,
+  "hit_ratio_sig": 0.535,
   "hit_ratio_ci95": [
-    0.5041,
-    0.5363
+    0.5189,
+    0.5509
   ],
-  "hit_ratio_pvalue": 0.01442,
-  "rank_ic": 0.0396,
-  "rank_ic_pvalue": 0.00428,
-  "pesaran_timmermann_stat": 2.3549,
-  "pesaran_timmermann_pvalue": 0.00926,
-  "negative_control_ic": 0.0114,
+  "hit_ratio_pvalue": 2e-05,
+  "rank_ic": 0.0392,
+  "rank_ic_pvalue": 0.00468,
+  "pesaran_timmermann_stat": 2.7734,
+  "pesaran_timmermann_pvalue": 0.00277,
+  "negative_control_ic": -0.0077,
   "sentiment_adds_value": false,
   "sentiment_adds_value_basis": "full model rank IC > baseline rank IC, paired bootstrap p < 0.05",
   "sentiment_adds_value_note": null,
-  "hit_ratio_sig_n": 3710,
-  "hit_ratio_sig_hits": 1930,
+  "hit_ratio_sig_n": 3731,
+  "hit_ratio_sig_hits": 1996,
   "alpha": 0.05,
   "baseline": {
-    "baseline_name": "LightGBM",
-    "baseline_model_type": "LGBMRegressor",
-    "baseline_feature_count": 21,
+    "baseline_name": "Ridge_Linear",
+    "baseline_model_type": "Ridge",
+    "baseline_feature_count": 18,
     "baseline_feature_cols": [
       "z_score",
       "surprise_val",
@@ -41,110 +41,107 @@
       "hour_sin",
       "hour_cos",
       "dow_sin",
-      "dow_cos",
-      "macro_pc1",
-      "macro_pc2",
-      "macro_pc3"
+      "dow_cos"
     ],
     "baseline_model_source": "models/champion_fair_model.joblib",
     "baseline_definition": "bundle baseline: models/champion_fair_model.joblib -> baseline_model + baseline_feature_cols"
   },
-  "baseline_rank_ic": 0.0354,
-  "baseline_rank_ic_pvalue": 0.01065,
-  "delta_rank_ic": 0.0042,
+  "baseline_rank_ic": 0.0379,
+  "baseline_rank_ic_pvalue": 0.00621,
+  "delta_rank_ic": 0.0013,
   "paired_ic_test": {
-    "delta_mean": 0.00423,
-    "p_value": 0.339,
+    "delta_mean": 0.00129,
+    "p_value": 0.468,
     "n_boot": 1000
   },
   "artifact_status": "verified",
   "is_simulated": false,
   "artifact_reason": "provenance.json ditemukan, generated_at baru, dan kolom data_source/generated_at ada.",
-  "bundle_champion_name": "Ridge_Linear",
+  "bundle_champion_name": "LightGBM",
   "embedding": {
     "present": true,
     "feature_count": 16,
     "precomputed": true,
     "n_components": 16,
-    "explained_variance": 0.3484,
+    "explained_variance": 0.3465,
     "reducer_source": "models/embeddings/bucket_reducer.joblib",
     "basis": "PCA + StandardScaler difit pada baris train berteks saja (src.features.embeddings.build_bucket_embeddings); bucket tanpa berita bernilai netral 0"
   },
   "cv_summary": {
     "Random_Forest": {
-      "mae_pct": 0.2427,
-      "rmse_pct": 0.3722,
-      "r2": -0.0033,
-      "adj_r2": -0.0163,
-      "hit_ratio_sig": 50.58,
-      "rank_ic": 0.0171
+      "mae_pct": 0.2424,
+      "rmse_pct": 0.3716,
+      "r2": -0.0021,
+      "adj_r2": -0.0141,
+      "hit_ratio_sig": 51.03,
+      "rank_ic": 0.0274
     },
     "XGBoost": {
-      "mae_pct": 0.2447,
-      "rmse_pct": 0.3761,
-      "r2": -0.0237,
-      "adj_r2": -0.0369,
-      "hit_ratio_sig": 50.4,
-      "rank_ic": 0.0123
+      "mae_pct": 0.2433,
+      "rmse_pct": 0.3738,
+      "r2": -0.0136,
+      "adj_r2": -0.0257,
+      "hit_ratio_sig": 50.9,
+      "rank_ic": 0.0309
     },
     "LightGBM": {
-      "mae_pct": 0.243,
-      "rmse_pct": 0.3727,
-      "r2": -0.0062,
-      "adj_r2": -0.0191,
-      "hit_ratio_sig": 51.04,
-      "rank_ic": 0.0188
+      "mae_pct": 0.2424,
+      "rmse_pct": 0.3717,
+      "r2": -0.0026,
+      "adj_r2": -0.0146,
+      "hit_ratio_sig": 51.07,
+      "rank_ic": 0.0334
     },
     "Ridge_Linear": {
       "mae_pct": 0.2503,
-      "rmse_pct": 0.3856,
-      "r2": -0.0802,
-      "adj_r2": -0.0941,
-      "hit_ratio_sig": 51.41,
-      "rank_ic": 0.0276
+      "rmse_pct": 0.3843,
+      "r2": -0.0793,
+      "adj_r2": -0.0922,
+      "hit_ratio_sig": 51.66,
+      "rank_ic": 0.0334
     }
   },
-  "generated_at": "2026-11-18T14:22:17Z",
+  "generated_at": "2026-12-04T07:56:14Z",
   "models": {
     "Random_Forest": {
-      "rank_ic": 0.0291,
-      "rank_ic_pvalue": 0.03608,
-      "hit_ratio_sig": 0.5332,
+      "rank_ic": 0.037,
+      "rank_ic_pvalue": 0.00767,
+      "hit_ratio_sig": 0.5344,
       "hit_ratio_ci95": [
-        0.5171,
-        0.5492
+        0.5184,
+        0.5504
       ],
-      "hit_ratio_pvalue": 6e-05
+      "hit_ratio_pvalue": 3e-05
     },
     "XGBoost": {
-      "rank_ic": 0.0381,
-      "rank_ic_pvalue": 0.00605,
-      "hit_ratio_sig": 0.5348,
+      "rank_ic": 0.0383,
+      "rank_ic_pvalue": 0.00574,
+      "hit_ratio_sig": 0.5342,
       "hit_ratio_ci95": [
-        0.5187,
-        0.5508
+        0.5181,
+        0.5501
+      ],
+      "hit_ratio_pvalue": 3e-05
+    },
+    "LightGBM": {
+      "rank_ic": 0.0392,
+      "rank_ic_pvalue": 0.00468,
+      "hit_ratio_sig": 0.535,
+      "hit_ratio_ci95": [
+        0.5189,
+        0.5509
       ],
       "hit_ratio_pvalue": 2e-05
     },
-    "LightGBM": {
-      "rank_ic": 0.0389,
-      "rank_ic_pvalue": 0.0051,
-      "hit_ratio_sig": 0.5337,
-      "hit_ratio_ci95": [
-        0.5176,
-        0.5497
-      ],
-      "hit_ratio_pvalue": 4e-05
-    },
     "Ridge_Linear": {
-      "rank_ic": 0.0396,
-      "rank_ic_pvalue": 0.00428,
-      "hit_ratio_sig": 0.5202,
+      "rank_ic": 0.0372,
+      "rank_ic_pvalue": 0.0072,
+      "hit_ratio_sig": 0.5189,
       "hit_ratio_ci95": [
-        0.5041,
-        0.5363
+        0.5029,
+        0.5349
       ],
-      "hit_ratio_pvalue": 0.01442
+      "hit_ratio_pvalue": 0.02189
     }
   }
 }

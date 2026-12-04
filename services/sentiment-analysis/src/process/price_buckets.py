@@ -462,6 +462,13 @@ def build_price_history_buckets(
         tfidf_cols = [f"tfidf_{i}" for i in range(tfidf_mat.shape[1])]
         df_tfidf = pd.DataFrame(tfidf_mat, columns=tfidf_cols, index=buckets.index)
         buckets = pd.concat([buckets, df_tfidf], axis=1)
+        try:
+            import joblib
+
+            os.makedirs(embedding_cache_dir, exist_ok=True)
+            joblib.dump(tfidf, os.path.join(embedding_cache_dir, "tfidf_vectorizer.joblib"))
+        except Exception as exc:  # noqa: BLE001 - vectorizer cache opsional
+            print(f"[PriceBuckets] Gagal menyimpan TF-IDF vectorizer: {type(exc).__name__}: {exc}")
 
     # 7b. Embedding kalimat (MiniLM -> PCA fit on train only) -----------------
     #     Bucket tanpa berita dapat nilai netral (0), bukan NaN liar. Bila

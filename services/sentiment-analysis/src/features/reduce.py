@@ -147,7 +147,10 @@ class FeatureReducer:
         df = add_cyclical_time(df)
         out = pd.DataFrame(index=df.index)
         for c in self.base_cols:
-            out[c] = df[c].fillna(self.impute).to_numpy(dtype=float)
+            if c in df.columns:
+                out[c] = df[c].fillna(self.impute).to_numpy(dtype=float)
+            else:
+                out[c] = np.full(len(df), self.impute, dtype=float)
         for b in self.blocks.values():
             if b.get("precomputed"):
                 # Baris/artifact tanpa kolom embedding (legacy atau bucket tanpa
@@ -160,7 +163,7 @@ class FeatureReducer:
                 for i, c in enumerate(b["comps"]):
                     out[c] = Z[:, i]
                 continue
-            X = df[b["cols"]].fillna(self.impute).to_numpy(dtype=float)
+            X = df.reindex(columns=b["cols"]).fillna(self.impute).to_numpy(dtype=float)
             Xs = b["scaler"].transform(X)
             Z = b["pca"].transform(Xs)
             for i, c in enumerate(b["comps"]):

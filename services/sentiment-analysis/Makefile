@@ -1,4 +1,4 @@
-.PHONY: all test data features train eval clean
+.PHONY: all test data features train eval watch clean
 
 all: test data features train eval
 
@@ -21,6 +21,9 @@ eval:
 	uv run python -m src.evaluate.significance
 	uv run python -m src.evaluate.evaluate_fair
 	uv run python -m src.evaluate.evaluate_models
+
+watch:
+	uv run python -m src.pipeline.news_watcher
 
 clean:
 	rm -rf data/processed/* data/interim/* reports/*.md

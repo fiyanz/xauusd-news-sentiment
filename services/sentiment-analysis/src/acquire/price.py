@@ -24,6 +24,11 @@ import yaml
 
 INTRADAY_INTERVALS = {"m5": "5m", "m15": "15m"}
 INTRADAY_CACHE_HOURS = 6
+# Ambang "H1 basi" untuk peringatan log. Emas trading ~24/5, jadi 72 jam
+# meng-cover akhir pekan; lebih dari itu = gap yang patut diperiksa (yfinance
+# diam-diam gagal, atau sync tak jalan). Nilai ini untuk LOG — keputusan
+# stale di UI memakai data_age_hours mentah dari provenance (lihat /status).
+H1_STALE_LOG_HOURS = 72
 
 
 def load_config() -> dict:
@@ -216,12 +221,24 @@ def write_price_provenance(
     provenance: dict = {"artifacts": {}}
 
     h1 = pd.read_csv(h1_csv)
+    last_h1 = pd.to_datetime(h1["time"].iloc[-1], utc=True)
+    age_hours = (_utcnow() - last_h1).total_seconds() / 3600.0
+    stale = age_hours > H1_STALE_LOG_HOURS
+    # Peringatan eksplisit: yfinance gagal diam-diam (atau sync tak jalan)
+    # membuat H1 basi. Tanpa log ini gap 2+ hari tak terlihat.
+    print(
+        f"[Price] H1 as_of {last_h1} — umur data {age_hours:.1f} jam"
+        + (" (WARNING: melebihi ambang, periksa yfinance/sync)" if stale else "")
+    )
     provenance["artifacts"][h1_csv] = {
         "artifact": h1_csv,
         "source": "local H1 CSV + yfinance GC=F (keyless)",
         "rows": int(len(h1)),
         "as_of": str(h1["time"].iloc[-1]),
         "is_simulated": False,
+        # Umur data H1 dalam jam (untuk deteksi stale di UI/ops).
+        "data_age_hours": round(age_hours, 1),
+        "stale": stale,
     }
 
     for key in INTRADAY_INTERVALS:

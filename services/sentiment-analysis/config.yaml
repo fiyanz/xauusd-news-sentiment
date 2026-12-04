@@ -75,7 +75,12 @@ data:
   # sehingga pipeline tetap jalan di mesin lain tanpa path khusus.
   price_file_raw: null
   price_file_complete: "data/raw/price/xauusd_h1_complete.csv"
-  calendar_file_raw: null
+  # Self-bootstrap: menunjuk ke file enriched yang sudah ada di repo.
+  # enrich_economic_calendar toleran nama kolom (timestamp|timestamp_utc,
+  # name|event_name) sehingga bisa re-fetch actuals BLS/FRED dan menimpa
+  # in-place. Null berarti pipeline skip enrichment & model "buta" ke rilis
+  # makro terbaru (lihat src/acquire/calendar.py).
+  calendar_file_raw: "data/raw/calendar/economic_calendar_enriched.csv"
   calendar_file_complete: "data/raw/calendar/economic_calendar_enriched.csv"
   macro_file: "data/raw/macro/macro_context.csv"
   news_dir_raw: "data/raw/news"

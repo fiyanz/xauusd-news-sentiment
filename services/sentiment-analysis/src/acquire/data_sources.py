@@ -80,19 +80,25 @@ BLS_URL = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
 BLS_MAX_SPAN_YEARS = 10  # API v2 hard limit without a registration key
 
 
+def bls_cache_name(series_id: str, start_year: int, end_year: int) -> str:
+    """Cache name per series AND requested range (range-blind names risk
+    returning data for the wrong window)."""
+    return f"bls_{series_id}_{start_year}-{end_year}.json"
+
+
 def fetch_bls_series(
     series_id: str,
     start_year: int,
     end_year: int,
     cache_max_age_hours: float | None = None,
 ) -> tuple[pd.DataFrame, str]:
-    """Fetch a BLS time series, cached per series.
+    """Fetch a BLS time series, cached per series+range.
 
     Returns ``(monthly_dataframe, status)`` where status is ``"ok"`` or
     ``"unavailable: <reason>"``. The dataframe has columns ``year``, ``month``,
     ``value`` and is sorted ascending; it is empty when the source failed.
     """
-    cache_name = f"bls_{series_id}.json"
+    cache_name = bls_cache_name(series_id, start_year, end_year)
     cached = _read_bls_cache(cache_name, max_age_hours=cache_max_age_hours)
     if cached is not None:
         print(f"[DataSource] BLS {series_id}: using cache {cache_name}")

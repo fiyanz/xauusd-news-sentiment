@@ -1,12 +1,12 @@
 {
-  "test_samples": 5192,
+  "test_samples": 5204,
   "target": "ret_4h",
-  "champion_name": "Ridge_Linear",
+  "champion_name": "LightGBM",
   "selection_method": "cv_mean_rank_ic",
   "baseline": {
-    "baseline_name": "LightGBM",
-    "baseline_model_type": "LGBMRegressor",
-    "baseline_feature_count": 21,
+    "baseline_name": "Ridge_Linear",
+    "baseline_model_type": "Ridge",
+    "baseline_feature_count": 18,
     "baseline_feature_cols": [
       "z_score",
       "surprise_val",
@@ -25,68 +25,65 @@
       "hour_sin",
       "hour_cos",
       "dow_sin",
-      "dow_cos",
-      "macro_pc1",
-      "macro_pc2",
-      "macro_pc3"
+      "dow_cos"
     ],
     "baseline_model_source": "models/champion_fair_model.joblib",
     "baseline_definition": "bundle baseline: models/champion_fair_model.joblib -> baseline_model + baseline_feature_cols"
   },
   "models": {
     "baseline": {
-      "name": "LightGBM",
-      "feature_count": 21,
-      "spearman_rank_ic": 0.0354,
-      "ic_pvalue": 0.01065,
-      "quintile_spread": 0.000378,
-      "directional_hit_ratio": 0.5248,
-      "directional_hit_ratio_hits": 1947,
-      "directional_hit_ratio_n": 3710,
+      "name": "Ridge_Linear",
+      "feature_count": 18,
+      "spearman_rank_ic": 0.0379,
+      "ic_pvalue": 0.00621,
+      "quintile_spread": 0.000646,
+      "directional_hit_ratio": 0.5184,
+      "directional_hit_ratio_hits": 1934,
+      "directional_hit_ratio_n": 3731,
       "hit_ratio_ci95": [
-        0.5087,
-        0.5408
+        0.5023,
+        0.5344
       ],
-      "hit_ratio_pvalue": 0.00266,
-      "pesaran_timmermann_stat": 2.334,
-      "pt_pvalue": 0.0098,
-      "negative_control_ic": -0.0031
+      "hit_ratio_pvalue": 0.02597,
+      "pesaran_timmermann_stat": 2.1791,
+      "pt_pvalue": 0.01466,
+      "negative_control_ic": -0.0091
     },
     "full": {
-      "name": "Ridge_Linear",
-      "feature_count": 44,
-      "spearman_rank_ic": 0.0396,
-      "ic_pvalue": 0.00428,
-      "quintile_spread": 0.000606,
-      "directional_hit_ratio": 0.5202,
-      "directional_hit_ratio_hits": 1930,
-      "directional_hit_ratio_n": 3710,
+      "name": "LightGBM",
+      "feature_count": 41,
+      "spearman_rank_ic": 0.0392,
+      "ic_pvalue": 0.00468,
+      "quintile_spread": 0.00031,
+      "directional_hit_ratio": 0.535,
+      "directional_hit_ratio_hits": 1996,
+      "directional_hit_ratio_n": 3731,
       "hit_ratio_ci95": [
-        0.5041,
-        0.5363
+        0.5189,
+        0.5509
       ],
-      "hit_ratio_pvalue": 0.01442,
-      "pesaran_timmermann_stat": 2.3549,
-      "pt_pvalue": 0.00926,
-      "negative_control_ic": 0.0114
+      "hit_ratio_pvalue": 2e-05,
+      "pesaran_timmermann_stat": 2.7734,
+      "pt_pvalue": 0.00277,
+      "negative_control_ic": -0.0077
     }
   },
   "delta_alpha": {
-    "rank_ic_improvement": 0.0042,
-    "hit_ratio_improvement": -0.0046,
+    "rank_ic_improvement": 0.0013,
+    "hit_ratio_improvement": 0.0166,
     "sentiment_adds_value": false,
     "sentiment_adds_value_basis": "full model rank IC > baseline rank IC, paired bootstrap p < 0.05",
     "sentiment_adds_value_note": null,
     "paired_ic_test": {
-      "delta_mean": 0.00423,
-      "p_value": 0.339,
+      "delta_mean": 0.00129,
+      "p_value": 0.468,
       "n_boot": 1000
     },
-    "rank_ic_pvalue": 0.00428,
-    "hit_ratio_pvalue": 0.01442,
+    "rank_ic_pvalue": 0.00468,
+    "hit_ratio_pvalue": 2e-05,
     "hit_ratio_ci95": [
-      0.5041,
-      0.5363
+      0.5189,
+      0.5509
     ]
   }
 }
