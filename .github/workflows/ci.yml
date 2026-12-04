@@ -1,0 +1,46 @@
+# CI: test + type-check. Dipisahkan dari deploy.yml (yang hanya build+push
+# image) supaya kualitas dicek di push/PR SEBELUM image dibangun.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "packages/**"
+      - "services/**"
+      - "bun.lock"
+      - "package.json"
+      - "turbo.json"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    branches: [main]
+
+jobs:
+  typescript:
+    name: TypeScript (types + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - run: bun install --frozen-lockfile
+      - run: bun run check-types
+      - run: bun run test
+
+  python:
+    name: Python (pytest sentiment)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/sentiment-analysis
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      # vader_lexicon diunduh sekali (tanpa cache antar-job) — murah.
+      - run: uv run python -m nltk.downloader vader_lexicon
+      - run: uv run pytest -q

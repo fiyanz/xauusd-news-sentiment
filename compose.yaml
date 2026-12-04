@@ -76,10 +76,12 @@ services:
     environment:
       PYTHONUNBUFFERED: "1"
       REPO_ROOT: /app
+      ENABLE_NEWS_WATCHER: ${ENABLE_NEWS_WATCHER:-true}
     volumes:
       # Satu-satunya mount RW: pipeline menulis artifact ke volume ini.
       # models/ (120MB) dibake ke image, BUKAN volume.
       - sentiment-data:/app/services/sentiment-analysis/data
+      - sentiment-reports:/app/services/sentiment-analysis/reports
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 10s
@@ -212,3 +214,4 @@ services:
 volumes:
   pgdata:
   sentiment-data:
+  sentiment-reports:

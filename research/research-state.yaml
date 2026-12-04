@@ -5,6 +5,7 @@ project:
   question: "Apakah fitur sentimen berita (VADER/LM/embedding) menambah nilai prediksi return XAUUSD 4 jam di atas baseline makro, dan representasi teks mana yang paling berpengaruh?"
   status: active
   started: "2026-11-15"
+  updated: "2026-12-03"
   domain: "financial NLP + time-series forecasting"
 
 literature:
@@ -63,12 +64,19 @@ hypotheses:
     motivation: "Korpus hanya punya 2022 (GDELT) dan 2026 (API); periode lain kosong"
     parent: null
     priority: medium
+  - id: H5
+    statement: "Klasifikasi 3 kelas (negatif/netral/positif, ambang k*vol_pre) meningkatkan sinyal berita di atas baseline tanpa-sentimen, khususnya pada bucket berberita saja"
+    status: refuted_or_weak
+    motivation: "Scan horizon (run_003) menunjukkan IC sentimen level artikel terkuat di 4H (IC=0.0528, p<0.0001) dan 24H (IC=0.0357, p<0.0001)"
+    parent: H1
+    priority: high
+    result: "Full buckets k=0.5 XGBoost delta_acc=+0.0072 (win_frac=0.948, macro_f1 0.3686 vs 0.3617); news-only buckets n_test=125: ret_4h_k0.5 RandomForest delta_acc=+0.0011 (win_frac=0.475, f1 0.3448 vs 0.3876), ret_24h_k0.5 LightGBM delta_acc=+0.1125 (win_frac=0.966, f1 0.3196 vs 0.2453)"
 
 experiments:
-  proxy_metric: "delta_rank_ic (full - baseline) pada split news_era + paired bootstrap p-value"
+  proxy_metric: "delta_rank_ic (full - baseline) pada split out-of-time + paired bootstrap p-value"
   baseline_value: 0.0176
   best_value: 0.1091
-  total_runs: 2
+  total_runs: 5
   trajectory:
     - run_id: "run_001"
       hypothesis: "H1"
@@ -84,11 +92,32 @@ experiments:
       wall_time_min: 8
       change_summary: "Embedding judul+isi vs judul saja (body vs title +0.0141, p=0.166)"
       timestamp: "2026-11-15"
+    - run_id: "run_003"
+      hypothesis: "H5"
+      metric_value: 0.0528
+      delta: "article_ic_4h"
+      wall_time_min: 1
+      change_summary: "Scan horizon model-free (n=21862 artikel): IC 1h=0.0094 (ns), 4h=0.0528 (p<1e-4), 6h=0.0432, 12h=0.0228, 24h=0.0357"
+      timestamp: "2026-11-28"
+    - run_id: "run_004"
+      hypothesis: "H5"
+      metric_value: 0.3686
+      delta: "+0.0072 acc"
+      wall_time_min: 4
+      change_summary: "Klasifikasi 3 kelas seluruh bucket 4H (n_test=5200): 89% bucket tanpa berita membuat full vs no-sent nyaris tak terbedakan (XGBoost k=0.5 win_frac=0.948)"
+      timestamp: "2026-11-28"
+    - run_id: "run_005"
+      hypothesis: "H5"
+      metric_value: 0.3196
+      delta: "+0.1125 acc (24h)"
+      wall_time_min: 3
+      change_summary: "Klasifikasi 3 kelas khusus bucket berberita (n_tv=2633, n_test=125): ret_4h kalah macro-F1 dari baseline; ret_24h_k0.5 LightGBM menang tipis acc tapi n_test=125 eksploratif"
+      timestamp: "2026-12-01"
 
 outer_loop:
-  cycle: 0
-  last_direction: null
-  last_reflection: ""
+  cycle: 1
+  last_direction: "DEEPEN_AND_DEPLOY_HONESTLY"
+  last_reflection: "Sinyal sentimen nyata ada di level artikel (IC 0.0528 di 4H, p<0.0001) dan embedding membantu saat berita benar-benar ada (H1 delta +0.0522, p=0.013). Namun pada bucket chronological keseluruhan (hanya ~10.6% bucket punya berita), champion produksi Ridge_Linear tetap melaporkan sentiment_adds_value=false (rank_ic=0.032 vs baseline XGBoost 0.0503, delta=-0.0183, p=0.97). Jalur produksi kini mempertahankan regresi Ridge_Linear dengan pelaporan jujur, dilengkapi fast inference untuk berita baru dan UI edukasi."
 
 workspace:
   findings: "research/findings.md"

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Autoresearch Progress — Cycle 1 (XAUUSD News Sentiment)</title>
+  <style>
+    :root {
+      --bg: #0f141c;
+      --panel: #141a22;
+      --border: #253041;
+      --text: #e6edf3;
+      --muted: #8b9bb4;
+      --blue: #2962ff;
+      --yellow: #ffd000;
+      --red: #f23645;
+      --green: #26a69a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    h1, h2 { margin: 0 0 8px; font-weight: 700; }
+    h1 { font-size: 20px; letter-spacing: 0.02em; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); margin-top: 24px; }
+    .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background: var(--panel); border: 1px solid var(--border); padding: 14px; }
+    .k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+    .v { font-family: ui-monospace, monospace; font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .blue { color: var(--blue); }
+    .yellow { color: var(--yellow); }
+    .red { color: var(--red); }
+    .green { color: var(--green); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; background: var(--panel); border: 1px solid var(--border); }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); background: #10151d; }
+    td.num { font-family: ui-monospace, monospace; text-align: right; }
+    .chart-box { background: var(--panel); border: 1px solid var(--border); padding: 16px; margin-top: 12px; }
+    .note { font-size: 12px; color: var(--muted); margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>XAUUSD News Sentiment — Autoresearch Cycle 1</h1>
+    <div class="sub">
+      Pertanyaan riset: apakah fitur sentimen berita (VADER / LM / MiniLM embedding) menambah nilai prediksi return XAUUSD 4 jam di atas baseline makro?
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="k">Champion Produksi (Chronological)</div>
+        <div class="v">Ridge_Linear</div>
+        <div class="note">Rank IC 0.0320 (p=0.021) · Hit Ratio 51.38%</div>
+      </div>
+      <div class="card">
+        <div class="k">Vs Baseline Makro (All Buckets)</div>
+        <div class="v red">-0.0183 IC</div>
+        <div class="note">p=0.97 · sentiment_adds_value = false</div>
+      </div>
+      <div class="card">
+        <div class="k">H1 Embedding (News Buckets)</div>
+        <div class="v green">+0.0522 IC</div>
+        <div class="note">0.0569 -> 0.1091 (n=2.701, p=0.013)</div>
+      </div>
+      <div class="card">
+        <div class="k">Puncak Horizon Artikel (n=21.862)</div>
+        <div class="v yellow">4H (0.0528)</div>
+        <div class="note">1H=0.0094 (ns) · 6H=0.0432 · 24H=0.0357</div>
+      </div>
+    </div>
+
+    <h2>1 · Scan Horizon Model-Free (Level Artikel, n = 21.862)</h2>
+    <div class="chart-box">
+      <svg viewBox="0 0 680 180" width="100%" height="180" role="img" aria-label="Spearman IC per Horizon">
+        <line x1="60" y1="140" x2="640" y2="140" stroke="#253041" stroke-width="1" />
+        <text x="20" y="144" fill="#8b9bb4" font-size="10" font-family="monospace">0.00</text>
+        <line x1="60" y1="85" x2="640" y2="85" stroke="#253041" stroke-dasharray="3 3" />
+        <text x="20" y="89" fill="#8b9bb4" font-size="10" font-family="monospace">0.03</text>
+        <line x1="60" y1="30" x2="640" y2="30" stroke="#253041" stroke-dasharray="3 3" />
+        <text x="20" y="34" fill="#8b9bb4" font-size="10" font-family="monospace">0.06</text>
+
+        <!-- Bars: scale IC * 1833.3 px -->
+        <rect x="95" y="122.8" width="60" height="17.2" fill="#8b9bb4" />
+        <text x="125" y="116" text-anchor="middle" fill="#8b9bb4" font-size="11" font-family="monospace">0.0094 (ns)</text>
+        <text x="125" y="160" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">1H</text>
+
+        <rect x="205" y="43.2" width="60" height="96.8" fill="#2962ff" />
+        <text x="235" y="36" text-anchor="middle" fill="#ffd000" font-size="11" font-family="monospace">0.0528*</text>
+        <text x="235" y="160" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">4H</text>
+
+        <rect x="315" y="60.8" width="60" height="79.2" fill="#26a69a" />
+        <text x="345" y="54" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">0.0432*</text>
+        <text x="345" y="160" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">6H</text>
+
+        <rect x="425" y="98.2" width="60" height="41.8" fill="#26a69a" />
+        <text x="455" y="91" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">0.0228*</text>
+        <text x="455" y="160" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">12H</text>
+
+        <rect x="535" y="74.6" width="60" height="65.4" fill="#26a69a" />
+        <text x="565" y="68" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">0.0357*</text>
+        <text x="565" y="160" text-anchor="middle" fill="#e6edf3" font-size="11" font-family="monospace">24H</text>
+      </svg>
+      <div class="note">* Signifikan secara statistik (p &lt; 0.001). Efek berita paling kuat di jendela 4–6 jam.</div>
+    </div>
+
+    <h2>2 · Ringkasan Eksperimen (Run 001 – 005)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Eksperimen</th>
+          <th>Sampel</th>
+          <th class="num">Full</th>
+          <th class="num">Baseline</th>
+          <th>Temuan Jujur</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>run_001</td>
+          <td>H1 Embedding MiniLM (bucket berita)</td>
+          <td>n=2.701</td>
+          <td class="num">0.1091 IC</td>
+          <td class="num">0.0569 IC</td>
+          <td>Signifikan (+0.0522, p=0.013) saat bucket punya berita</td>
+        </tr>
+        <tr>
+          <td>run_002</td>
+          <td>H2 Judul+Isi vs Judul Saja</td>
+          <td>n=2.701</td>
+          <td class="num">0.1091 IC</td>
+          <td class="num">0.0952 IC</td>
+          <td>Arah positif (+0.0141), p=0.166 (hanya ~5.6% artikel berisi penuh)</td>
+        </tr>
+        <tr>
+          <td>run_003</td>
+          <td>Scan Horizon 1H–24H</td>
+          <td>n=21.862</td>
+          <td class="num">0.0528 IC (4H)</td>
+          <td class="num">0.0094 IC (1H)</td>
+          <td>Puncak korelasi sentimen berada di 4H–6H</td>
+        </tr>
+        <tr>
+          <td>run_004</td>
+          <td>Klasifikasi 3 Kelas (semua bucket 4H, k=0.5)</td>
+          <td>n_test=5.200</td>
+          <td class="num">0.3686 F1</td>
+          <td class="num">0.3617 F1</td>
+          <td>89% bucket kosong berita -> sinyal terencerkan (XGBoost win_frac=0.948)</td>
+        </tr>
+        <tr>
+          <td>run_005</td>
+          <td>Klasifikasi 3 Kelas (news-only, k=0.5)</td>
+          <td>n_test=125</td>
+          <td class="num">0.3448 F1 (4H)</td>
+          <td class="num">0.3876 F1 (4H)</td>
+          <td>4H kalah F1; 24H LightGBM Δacc=+0.1125 (n=125 eksploratif)</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>3 · Arah Outer Loop Cycle 1</h2>
+    <div class="card">
+      <p style="margin:0; font-size:13px;">
+        <strong>Keputusan:</strong> Pertahankan regresi <code>Ridge_Linear</code> sebagai model produksi dengan pelaporan transparan (<code>sentiment_adds_value=false</code> pada keseluruhan bucket chronological), sekaligus menambahkan <em>fast inference</em> berbasis <code>champion_fair_model.joblib</code> untuk merespons berita masuk dalam hitungan detik serta tab <strong>News &amp; Prediksi</strong> di terminal web (FR-10).
+      </p>
+    </div>
+  </div>
+</body>
+</html>
