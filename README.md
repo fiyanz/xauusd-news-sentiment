@@ -8,13 +8,13 @@ untuk pipeline data dan ML.
 - **Data:** https://www.kaggle.com/datasets/kyoushin/xauusd-news-sentiment-data
 
 > **Integritas data:** seluruh angka analisis bersumber dari data nyata
-> (BLS, FRED, yfinance, RSS, CFTC) dan setiap artifact membawa metadata
+> (BLS, FRED, yfinance, RSS, CFTC) dan setiap artefak membawa metadata
 > *provenance*. Bila sumber tidak tersedia, sistem mengembalikan
-> `status: "unavailable"` — bukan angka karangan.
+> `status: "unavailable"` — bukan data sintetis.
 
 ---
 
-## 1. Struktur Repo
+## 1. Struktur Repositori
 
 ```text
 sistem-informasi-market-xauusd/
@@ -65,7 +65,7 @@ bun run dev
 ENABLE_NEWS_WATCHER=true uv run uvicorn src.serve:app --host 0.0.0.0 --port 8000
 ```
 
-## 3. Sumber Data (keyless)
+## 3. Sumber Data
 
 | Kebutuhan | Sumber | Keterangan |
 |---|---|---|
@@ -76,7 +76,7 @@ ENABLE_NEWS_WATCHER=true uv run uvicorn src.serve:app --host 0.0.0.0 --port 8000
 | COT | CFTC `deafut.txt` | Non-commercial long/short emas |
 | Forecast konsensus | — | Tidak ada sumber keyless; surprise = actual − previous |
 
-### 3.1 Sumber berita (korpus 35.100 artikel)
+### 3.1 Korpus Berita
 
 | Sumber | Isi | Volume | Catatan |
 |---|---|---|---|
@@ -156,14 +156,14 @@ flowchart LR
 - **Surprise carry-forward** (`src/process/bucket_harmonize.py`): fitur makro
   tidak lagi NaN di bucket tanpa rilis — diisi surprise rilis terakhir yang
   sudah terbit + `surprise_age_hours` (point-in-time safe).
-- **Uji sentimen jujur** (`src/evaluate/significance.py`): `sentiment_adds_value`
+- **Evaluasi kontribusi sentimen** (`src/evaluate/significance.py`): `sentiment_adds_value`
   diuji dengan *paired bootstrap* (1.000 resampling) apakah model penuh
   mengungguli baseline makro — bukan sekadar p-value model penuh. Laporan
   memuat `baseline_rank_ic`, `delta_rank_ic`, dan `paired_ic_test`.
 - Guard: bila sampel < 20 bucket, training dilewati dan model lama dipertahankan
   (tidak ada hasil yang difabrikasi).
 - `data/processed/provenance.json` mencatat sumber, `generated_at`, dan status
-  simulasi setiap artifact.
+  simulasi setiap artefak.
 - **Pre-Event Macro Forecaster 2-Tahap** (`src/models/dl_event_forecaster.py`,
   `src/process/event_panel.py`): Stage 1 memprediksi rilis makro mendatang
   (NFP, CPI, PCE, FOMC — termasuk `FOMCMacroNet` 25 fitur makro inti dengan
@@ -184,10 +184,10 @@ flowchart LR
 | `reports/significance.json` | champion, rank IC + p-value, hit ratio + CI95 + p-value, Pesaran-Timmermann, negative control, `sentiment_adds_value` |
 | `reports/full_metrics_evaluation.json` | metrik lengkap semua model pada test set |
 | `reports/fair_comparison_results.json` | baseline vs full model |
-| `reports/reformed_evaluation.md` | laporan markdown (jujur soal signifikansi) |
+| `reports/reformed_evaluation.md` | laporan evaluasi signifikansi statistik |
 | `data/processed/latest_prediction.json` | prediksi 4H terbaru untuk API |
 
-## 6. API (ringkas)
+## 6. Referensi API
 
 | Endpoint | Fungsi |
 |---|---|
@@ -209,7 +209,7 @@ flowchart LR
 Route web (`/api/market/*`) adalah proksi/fallback yang membaca file pipeline
 secara langsung; semua menerapkan kontrak `unavailable`.
 
-## 7. Testing
+## 7. Pengujian
 
 ```bash
 bun run test          # 4 workspace (core-analytics, financial-clients, web, worker)
@@ -224,24 +224,23 @@ cd ../../services/sentiment-analysis
 uv run pytest -q
 ```
 
-## 8. Cara Kerja Analisis Sentimen (penjelasan sederhana)
+## 8. Cara Kerja Analisis Sentimen
 
-Lihat `docs/CARA_KERJA_SENTIMEN.md` untuk penjelasan lengkap dengan bahasa
-sederhana: bagaimana berita diubah jadi fitur, kenapa topik sama bisa
-berdampak berlawanan, kenapa split waktu vs isi berita penting, dan hasil
-analisis dampak sentimen per kelompok/topik.
+Lihat [docs/CARA_KERJA_SENTIMEN.md](docs/CARA_KERJA_SENTIMEN.md) untuk penjelasan
+teknis lengkap mengenai ekstraksi fitur berita, interaksi topik, strategi
+pembagian data, serta hasil evaluasi dampak sentimen.
 
-Ringkas:
-- Berita diskor sentimen (VADER / Loughran-McDonald) dan dipasangkan dengan
-  return 4 jam **setelah** terbit (anti look-ahead).
-- Analisis dampak: berita negatif → return 4h rata-rata −0,0355% (signifikan);
-  berita positif → +0,0111% (belum signifikan).
-- Per topik: berita **komoditas/emas** punya sinyal kuat (p=0,0005); topik
-  umum (financial_markets) tidak ada sinyal.
-- Model ML diuji dengan paired bootstrap: model penuh vs baseline makro.
-  Belum terbukti sentimen menambah nilai secara signifikan.
+- Berita diberi skor sentimen (VADER / Loughran-McDonald) dan dipasangkan dengan
+  return 4 jam **setelah** waktu terbit (anti look-ahead).
+- Analisis dampak menunjukkan berita negatif berhubungan dengan return 4h
+  rata-rata −0,0355% (signifikan), sedangkan berita positif rata-rata +0,0111%
+  (tidak menunjukkan sinyal signifikan).
+- Per topik, berita **komoditas/emas** menunjukkan sinyal signifikan (p=0,0005),
+  sedangkan topik umum (*financial_markets*) tidak menunjukkan sinyal signifikan.
+- Evaluasi *paired bootstrap* antara model penuh dan baseline makro saat ini
+  menunjukkan sentimen belum terbukti menambah nilai prediktif secara signifikan.
 
-## 9. Known Limitations
+## 9. Keterbatasan
 
 - **Isi berita terbatas.** Hanya ~5,6% artikel yang punya isi penuh; sisanya
   judul saja. API gratis (newsapi.org/GNews) hanya berita terkini, jadi tidak
@@ -256,7 +255,7 @@ Ringkas:
 - **Dataset eksternal lama** (`expert-advisor-trade`) opsional; regenerasi
   historis penuh butuh path tersebut di `config.yaml`.
 
-## 10. Data di Kaggle
+## 10. Distribusi Dataset
 
 Data olahan (korpus, fitur, bucket, harga, makro) disimpan di Kaggle, bukan di
 repo. Repo hanya berisi kode.
@@ -286,8 +285,16 @@ Isi dataset:
 
 ## 11. Keamanan & Operasi
 
-- `PIPELINE_SYNC_TOKEN` wajib untuk trigger pipeline via API; token belum diset
-  → `503`, token salah → `401`. Pipeline dibatasi timeout 15 menit.
+- `PIPELINE_SYNC_TOKEN` divalidasi secara *constant-time* pada header
+  `x-pipeline-token` untuk `POST /api/v1/pipeline/sync`,
+  `POST /api/v1/analytics/event-forecasts/refresh?fast=false`, serta endpoint
+  mutasi internal pada `:8000` (token belum diset → `503`, token tidak valid → `401`).
+- `POST /api/v1/analytics/event-forecasts/refresh` memakai default `fast=true`
+  dengan *cooldown* 30 detik (`429 rate_limited`) untuk mencegah beban CPU berlebih.
+- URL berita eksternal divalidasi hanya untuk protokol `http:`/`https:` pada layer
+  ingestion (`db.py`) dan rendering UI (`news-panel.tsx`) untuk mencegah XSS.
+- Respons error HTTP `503` dan `GET /api/v1/pipeline/runs` disanitasi agar detail
+  exception internal atau koneksi database tidak terekspos ke client.
 - CORS dibatasi ke `WEB_ORIGIN` (default `http://localhost:3000`).
 - Path data portabel via `REPO_ROOT` (env) atau diturunkan dari cwd.
 - `.env` dibaca dari repo root oleh `loadEnv()` (turbo menjalankan task per-package).

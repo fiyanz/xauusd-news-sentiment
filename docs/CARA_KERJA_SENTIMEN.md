@@ -1,11 +1,12 @@
 # Cara Kerja Analisis Sentimen Berita Emas (XAUUSD)
 
-Dokumen ini menjelaskan **apa yang sebenarnya dikerjakan sistem** terhadap berita,
-dengan bahasa sederhana dan visualisasi. Tidak ada rumus rumit di awal — fokus ke intuisi.
+Dokumen ini menjelaskan arsitektur pemrosesan berita, penilaian sentimen,
+agregasi horizon waktu, serta metodologi evaluasi model terhadap harga emas
+(XAUUSD).
 
 ---
 
-## 0. Diagram alur lengkap
+## 0. Diagram Alur Sistem
 
 ```mermaid
 flowchart TD
@@ -54,21 +55,21 @@ flowchart TD
 
 ---
 
-## 1. Pertanyaan awalmu
+## 1. Latar Belakang Permasalahan
 
-> "Setiap berita punya dampak berbeda-beda. Misal berita CPI bisa berdampak buruk
-> dan bisa berdampak baik. Kalau digabung per kategori, jadi campuran yang
-> berdampak naik-turun dan jadi kacau. Bagaimana cara kerjanya?"
+> "Setiap berita memiliki dampak berbeda-beda. Berita CPI dapat berdampak
+> negatif maupun positif tergantung konteksnya. Apabila digabungkan dalam satu
+> kategori umum, sinyal naik dan turun berisiko saling meniadakan."
 
-Pertanyaan ini **tepat**. Dan jawabannya: **betul, berita tidak bisa digabung
-sembarangan**. Sistem sekarang justru mencampur dua hal yang berbeda, dan itu
-yang membuat hasilnya "kacau". Mari kita bedah.
+Pernyataan tersebut tepat. Berita dengan topik serupa dapat menggerakkan harga
+emas ke arah berlawanan apabila diagregasikan tanpa memisahkan dimensi konten dan
+waktu publikasi.
 
 ---
 
-## 2. Dua hal yang berbeda: "isi berita" dan "waktu"
+## 2. Dimensi Analisis: Konten Berita dan Horizon Waktu
 
-Ada dua sumbu yang harus dipisahkan:
+Pemodelan dampak berita memisahkan dua sumbu analisis utama:
 
 ```mermaid
 flowchart LR
@@ -87,48 +88,53 @@ flowchart LR
     SumbuA -. "digabung?" .-> SumbuB
 ```
 
-**Kesalahan yang sering terjadi:** mencampur sumbu A dan B. Misalnya:
-- Berita "CPI naik" → bisa bikin emas **naik** (takut inflasi) atau **turun**
-  (takut Fed naikkan suku bunga).
-- Berita "Fed turunkan suku bunga" → emas cenderung **naik**.
-- Berita "geopolitik memanas" → emas cenderung **naik** (safe haven).
-- Jadi **topik yang sama bisa berdampak berlawanan**, tergantung isi/nada berita.
+### Sumbu A — Konten Berita
+- Berita *"CPI naik"* dapat mendorong emas **naik** (lindung nilai inflasi)
+  atau **turun** (ekspektasi pengetatan suku bunga The Fed).
+- Berita *"Fed menurunkan suku bunga"* cenderung mendorong emas **naik**.
+- Berita *"ketegangan geopolitik"* cenderung mendorong emas **naik** (permintaan *safe haven*).
+- Dengan demikian, **topik yang sama dapat menghasilkan arah dampak berlawanan**
+  tergantung konteks dan nada beritanya.
 
-### Sumbu B — Waktu (kapan berita terbit)
-- Harga emas bergerak terus-menerus. Untuk tahu "dampak berita", kita lihat harga
-  **setelah** berita terbit.
-- Berita jam 14:00 → kita lihat harga jam 18:00 (4 jam kemudian).
+### Sumbu B — Horizon Waktu
+- Harga emas bergerak kontinu; pengukuran dampak berita dilakukan dengan
+  mengamati pergerakan harga **setelah** waktu publikasi.
+- Artikel yang terbit pada pukul 14:00 dipasangkan dengan perubahan harga hingga
+  pukul 18:00 (horizon 4 jam).
 
-**Kesalahan yang sering terjadi:** mencampur sumbu A dan B. Misalnya:
-- Mengelompokkan semua berita CPI jadi satu → campuran "CPI bikin naik" dan
-  "CPI bikin turun" → rata-ratanya mendekati nol → seolah tidak ada sinyal.
-- Padahal sinyalnya ada, tapi **tertutup oleh arah yang berlawanan**.
+**Risiko pencampuran sumbu:**
+- Menggabungkan seluruh berita CPI ke dalam satu agregat tanpa membedakan arah
+  kejutan/sentimen membuat reaksi positif dan negatif saling meniadakan sehingga
+  rata-ratanya mendekati nol.
+- Sinyal prediktif tetap ada pada masing-masing arah, tetapi tertutup oleh
+  agregasi berlawanan.
 
 ---
 
-## 3. Cara kerja sistem saat ini (langkah demi langkah)
+## 3. Alur Pemrosesan Sentimen
 
-### Langkah 1 — Ambil berita
-- Sumber: RSS (CNBC, WSJ, FT, Bloomberg, dll) + HuggingFace (headline emas
-  2010–2020) + GDELT (historis, kena rate-limit).
-- Setiap artikel punya: judul, waktu terbit, URL, topik, skor sentimen.
+### Langkah 1 — Pengambilan Berita
+- Sumber: RSS (CNBC, WSJ, FT, Bloomberg, dll.) + HuggingFace (headline emas
+  2010–2020) + GDELT (historis, *rate-limited*).
+- Setiap artikel menyimpan atribut: judul, waktu terbit, URL, topik, dan skor sentimen.
 
-### Langkah 2 — Skor sentimen
-- **VADER**: skor umum (−1 sampai +1). Mengenali kata "surge", "fall", "crisis".
-- **Loughran-McDonald**: kamus khusus keuangan (mis. "liability", "write-down").
-- Skor ini **tidak membedakan topik**. Berita CPI negatif dan berita geopolitik
-  negatif dapat skor serupa.
+### Langkah 2 — Penilaian Sentimen
+- **VADER**: skor polaritas umum (−1 hingga +1) yang peka terhadap kosakata media
+  (*"surge"*, *"fall"*, *"crisis"*).
+- **Loughran-McDonald**: leksikon khusus keuangan (misalnya *"liability"*, *"write-down"*).
+- Skor sentimen bersifat leksikal dan **belum membedakan konteks topik**: berita
+  CPI negatif dan berita geopolitik negatif dapat memperoleh skor serupa.
 
-### Langkah 3 — Pasang label (waktu)
-- Setiap artikel dipasangkan dengan harga emas **4 jam setelah** terbit.
-- Hitung return: `(harga_4h − harga_sekarang) / harga_sekarang`.
-- Ini yang disebut **anti look-ahead**: kita tidak memakai harga masa depan
-  untuk menebak masa lalu.
+### Langkah 3 — Pemasangan Label Waktu
+- Setiap artikel dipasangkan dengan harga emas **4 jam setelah** waktu publikasi.
+- Perhitungan return: `(harga_4h − harga_sekarang) / harga_sekarang`.
+- Pendekatan ini menerapkan prinsip **anti look-ahead**: fitur tidak pernah
+  menggunakan data harga di masa depan.
 
-### Langkah 4 — Kelompokkan berita
-Ada **dua cara** yang dipakai sistem, dan ini kunci perbedaan:
+### Langkah 4 — Agregasi dan Pengelompokan
+Sistem menerapkan dua skema agregasi untuk mengisolasi karakteristik dampak berita:
 
-#### Cara 1 — Per kelompok sentimen (yang kamu maksud)
+#### Pendekatan 1 — Agregasi Berdasarkan Polaritas Sentimen
 - Kelompok **positif**: skor > +0,05
 - Kelompok **netral**: skor antara −0,05 dan +0,05
 - Kelompok **negatif**: skor < −0,05
@@ -158,10 +164,11 @@ flowchart LR
 | netral | 5.675 | −0,0024% | [−0,0174%, +0,0128%] |
 | negatif | 1.801 | **−0,0355%** | [−0,0648%, −0,0060%] |
 
-**Baca:** berita negatif → emas cenderung turun (signifikan). Berita positif →
-emas cenderung naik, tapi belum signifikan. Netral → di tengah.
+**Interpretasi:** berita negatif berasosiasi dengan penurunan harga emas secara
+signifikan; berita positif cenderung diikuti kenaikan tetapi belum signifikan
+secara statistik; sedangkan kelompok netral berada di tengah.
 
-#### Cara 2 — Per topik (yang kamu khawatirkan "jadi campuran")
+#### Pendekatan 2 — Agregasi Berdasarkan Kategori Topik
 - Topik: cpi, fomc, yield, payrolls, inflation, dollar, safehaven.
 - Untuk tiap topik, hitung rata-rata return berita positif vs negatif.
 
@@ -195,53 +202,50 @@ flowchart LR
 | financial_markets | 1.818 | −0,0065% | 0,557 |
 | economy_macro | 223 | −0,0613% | 0,749 |
 
-**Baca:** topik **commodities** (emas) punya sinyal kuat dan konsisten. Topik
-**financial_markets** (umum) tidak ada sinyal — karena campuran berita saham,
-bunga, dll yang memang tidak spesifik ke emas.
+**Interpretasi:** topik **commodities** (emas) memiliki sinyal paling kuat dan
+konsisten. Topik **financial_markets** (pasar umum) tidak menunjukkan sinyal
+signifikan karena mencakup beragam instrumen non-emas.
 
 ---
 
-## 4. Jawaban atas kekhawatiranmu
+## 4. Evaluasi Dampak Agregasi Topik
 
-> "Kalau per kategori jadi campuran yang berdampak naik-turun dan jadi kacau."
+Terkait potensi saling meniadakannya sinyal akibat pencampuran kategori:
 
-**Benar, dan ini memang masalah nyata.** Tapi perhatikan:
+1. **Pemisahan level topik:** topik dipisahkan ke dalam fitur dan pengujian
+   masing-masing, sehingga pencampuran tidak terjadi pada level topik.
 
-1. **Sistem tidak menggabungkan topik jadi satu.** Topik dipisah, dan tiap topik
-   diuji terpisah. Jadi "campuran" tidak terjadi di level topik.
+2. **Pencampuran pada level polaritas umum:** apabila seluruh berita lintas
+   topik digabungkan hanya berdasarkan sentimen positif/negatif:
+   - Berita CPI negatif (tekanan turun pada emas) tergabung dengan berita
+     geopolitik negatif (dorongan naik pada emas), sehingga efeknya dapat saling
+     meniadakan.
+   - Oleh karena itu, agregasi polaritas global berpotensi mengecilkan magnitudo
+     sinyal aktual.
 
-2. **Yang campur aduk adalah level sentimen.** Kalau kita kelompokkan semua
-   berita (semua topik) per sentimen, maka:
-   - Berita CPI negatif (emas turun) + berita geopolitik negatif (emas naik)
-     → digabung → saling meniadakan.
-   - Itu sebabnya analisis "per kelompok sentimen" bisa menghasilkan rata-rata
-     yang kecil: **sinyal ada, tapi arah berlawanan tertutup**.
+3. **Bukti empiris:**
+   - Per polaritas sentimen: negatif −0,0355% (signifikan), positif +0,0111%
+     (tidak signifikan). Sinyal negatif lebih konsisten sementara sinyal positif
+     sebagian tertutup oleh reaksi berlawanan antar-topik.
+   - Per topik: *commodities* signifikan kuat (p=0,0005), sedangkan *financial_markets*
+     tidak signifikan (p=0,557). **Spesifisitas topik sangat menentukan** kekuatan sinyal.
 
-3. **Bukti dari data:**
-   - Per kelompok sentimen: negatif −0,0355% (signifikan), positif +0,0111%
-     (tidak signifikan). Berarti sinyal negatif lebih bersih; sinyal positif
-     mungkin tertutup oleh berita yang berdampak berlawanan.
-   - Per topik: commodities kuat (p=0,0005), financial_markets nol (p=0,557).
-     Berarti **spesifisitas topik menentukan** apakah sinyal terlihat.
-
-4. **Kesimpulan sementara:** berita yang **spesifik soal emas** (komoditas)
-   punya dampak yang konsisten. Berita umum (pasar keuangan) tidak. Ini
-   menjelaskan kenapa model "kacau": model memakai semua topik sekaligus,
-   termasuk yang tidak relevan.
+4. **Implikasi pemodelan:** berita yang spesifik membahas komoditas/emas
+   memberikan sinyal lebih konsisten dibandingkan berita pasar keuangan umum.
+   Memasukkan topik umum tanpa pembobotan berisiko menambah *noise* pada model.
 
 ---
 
-## 5. Cara kerja model ML (bagian yang membingungkan)
+## 5. Metodologi Pemodelan Machine Learning
 
-Model ML (Ridge, XGBoost, dll) bekerja seperti ini:
+Model ML (Ridge, XGBoost, LightGBM, Random Forest) dilatih dengan skema berikut:
 
-1. **Fitur** (input): skor sentimen, topik, makro (US10Y, DXY, oil), waktu.
+1. **Fitur** (input): skor sentimen, topik, indikator makro (US10Y, DXY, oil), dan waktu.
 2. **Target** (output): return 4 jam ke depan.
-3. **Training**: cari pola yang menghubungkan fitur → target, pakai data lama.
-4. **Test**: pakai data baru (waktu yang lebih akhir) untuk menguji apakah pola
-   masih berlaku.
+3. **Training**: mempelajari relasi fitur → target pada data historis.
+4. **Test**: mengevaluasi generalisasi model pada data *out-of-time* yang lebih baru.
 
-### Masalah utama: split waktu vs isi berita
+### Tantangan Utama: Pembagian Waktu vs Cakupan Berita
 
 ```mermaid
 flowchart TB
@@ -264,15 +268,15 @@ flowchart TB
 ```
 
 - Split **chronological** (default): train 2010–2020, test 2023–2026.
-  - Berita HF (2010–2020) ada di **train**.
-  - Test (2023–2026) **hampir tidak ada berita** (34 bucket).
-  - Akibatnya: di test, fitur sentimen hampir semua 0 → model praktis menebak
-    tanpa sentimen. Jadi delta "model penuh vs baseline" tidak menguji sentimen.
-- Split **news_era** (baru): train 2010–2018, val 2018–2019, test 2019–2026.
-  - Test punya **273 bucket berita** (vs 34).
-  - Delta jadi positif (+0,0023), tapi p=0,326 → belum signifikan.
+  - Berita HuggingFace (2010–2020) terkonsentrasi pada porsi **train**.
+  - Porsi **test** (2023–2026) hanya memiliki sedikit cakupan berita (34 bucket).
+  - Akibatnya, pada data test hampir seluruh fitur sentimen bernilai 0, sehingga
+    selisih performa terhadap baseline belum merepresentasikan kontribusi sentimen.
+- Split **news_era**: train 2010–2018, val 2018–2019, test 2019–2026.
+  - Data test mencakup **273 bucket berita** (dibandingkan 34 pada split default).
+  - Selisih IC menjadi positif (+0,0023), namun p=0,326 sehingga belum signifikan.
 
-### Kenapa model penuh kadang lebih buruk dari baseline?
+### Mengapa Model Penuh Dapat Berkinerja di Bawah Baseline
 
 ```mermaid
 flowchart LR
@@ -288,14 +292,14 @@ flowchart LR
     Base -. "dibandingkan" .-> Full
 ```
 
-- Baseline = model tanpa sentimen (hanya makro + waktu).
-- Model penuh = baseline + sentimen + topik + teks.
-- Bila fitur tambahan **tidak membawa informasi** (atau justru noise), model
-  penuh bisa lebih buruk. Ini yang terjadi: delta IC −0,0047 (chronological).
-- Di news_era, delta jadi positif (+0,0023) → sentimen mulai membantu, tapi
-  belum signifikan.
+- Baseline merupakan model tanpa sentimen (hanya makro dan waktu).
+- Model penuh mencakup baseline ditambah fitur sentimen, topik, dan teks.
+- Apabila fitur tambahan tidak membawa sinyal yang stabil (atau dominan *noise*),
+  generalisasi model penuh dapat menurun — terlihat dari delta IC −0,0047 pada split chronological.
+- Pada split `news_era`, delta menjadi positif (+0,0023), mengindikasikan
+  kontribusi sentimen mulai muncul meski belum signifikan secara statistik.
 
-### Uji kejujuran: paired bootstrap
+### Uji Signifikansi: Paired Bootstrap
 
 ```mermaid
 flowchart LR
@@ -307,41 +311,39 @@ flowchart LR
     E -->|tidak| G["belum terbukti"]
 ```
 
-- Kita tidak puas dengan "model penuh signifikan" (itu bisa terjadi karena
-  fitur makro, bukan sentimen).
-- Kita uji: **apakah model penuh benar-benar mengungguli baseline** pada baris
-  test yang sama? Bootstrap 1.000 resampling, hitung selisih IC.
-- Hasil: delta +0,0023, p=0,326 → belum signifikan. Jadi klaim "sentimen
-  menambah nilai" **belum bisa diajukan**.
+- Signifikansi model penuh saja belum cukup untuk membuktikan manfaat sentimen,
+  karena performa tersebut dapat berasal dari fitur makro.
+- Oleh karena itu diuji **apakah model penuh mengungguli baseline** pada sampel
+  test yang identik melalui bootstrap 1.000× terhadap selisih Rank IC.
+- Hasil saat ini: delta +0,0023 (p=0,326), sehingga klaim penambahan nilai dari
+  sentimen belum terbukti secara statistik.
 
 ---
 
-## 6. Apa yang sebaiknya dilakukan (rekomendasi)
+## 6. Rekomendasi Pengembangan
 
-Berdasarkan temuan di atas, urutan yang paling masuk akal:
+Berdasarkan temuan empiris di atas, prioritas perbaikan adalah sebagai berikut:
 
-### Prioritas 1 — Pisahkan topik emas dari topik umum
-- Fitur sentimen **hanya untuk berita yang benar-benar soal emas** (komoditas).
-- Berita umum (financial_markets) dibuang atau dibobot rendah.
-- Ini langsung mengurangi "campuran" yang kamu khawatirkan.
+### Prioritas 1 — Pisahkan Topik Emas dari Topik Umum
+- Terapkan fitur sentimen secara selektif pada berita komoditas/emas.
+- Kurangi bobot atau keluarkan topik pasar umum (`financial_markets`) untuk
+  menghilangkan saling-meniadakan antar-sinyal.
 
-### Prioritas 2 — Jangan kelompokkan berita berlawanan jadi satu
-- Analisis per topik sudah benar. Tapi untuk model, pertimbangkan:
-  - Fitur `sentiment × topik` (interaksi) — sudah ada, tapi bisa dipertajam.
-  - Atau model terpisah per topik (model emas vs model makro).
+### Prioritas 2 — Pemodelan Terpisah untuk Sinyal Berlawanan
+- Pertahankan pemisahan analisis per topik serta pertajam fitur interaksi
+  `sentiment × topik`, atau pertimbangkan model khusus berita makro vs komoditas.
 
-### Prioritas 3 — Tambah berita di periode test
-- Test 2019–2026 masih minim berita (273 bucket, terkonsentrasi 2019–2020).
-- Tambah sumber berita 2019–2025 (mis. dataset HF lain, feed tambahan) supaya
-  p-value turun.
+### Prioritas 3 — Perluasan Korpus Berita Periode Test
+- Periode test 2019–2026 baru memiliki 273 bucket berita (terkonsentrasi di 2019–2020).
+- Penambahan sumber berita 2019–2025 diperlukan untuk meningkatkan kekuatan uji statistik.
 
-### Prioritas 4 — Pakai VADER, bukan LM (untuk sekarang)
-- VADER konsisten signifikan (p=0,007 pada analisis dampak).
-- LM hanya mengenai 23% artikel → sinyal hilang.
+### Prioritas 4 — Penggunaan VADER sebagai Leksikon Utama
+- VADER menunjukkan signifikansi yang lebih konsisten (p=0,007 pada analisis dampak).
+- Loughran-McDonald hanya mengenai ~23% artikel sehingga sebagian sinyal hilang.
 
 ---
 
-## 7. Ringkasan sederhana
+## 7. Ringkasan
 
 ```mermaid
 flowchart TD

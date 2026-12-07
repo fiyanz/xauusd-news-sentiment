@@ -9,11 +9,11 @@ prediksi 4 jam.
 
 > Semua input bersumber dari data nyata (BLS, FRED, yfinance, RSS, CFTC).
 > Bila sumber gagal, pipeline menghasilkan `unavailable`/NaN dan menandainya di
-> `data/processed/provenance.json` — tidak ada data karangan.
+> `data/processed/provenance.json` — tidak menggunakan data sintetis.
 
 ---
 
-## 1. Alur
+## 1. Alur Pipeline
 
 ```text
 src/pipeline/sync.py
@@ -33,7 +33,7 @@ src/pipeline/sync.py
     jadi CV/evaluasi benar-benar bermakna dan tidak dibatasi cakupan berita.
   - `news_only`: bucket hanya saat ada artikel (legacy, sampel kecil).
 
-## 2. Modul
+## 2. Struktur Modul
 
 | Modul | Tanggung jawab |
 |---|---|
@@ -63,7 +63,7 @@ src/pipeline/sync.py
 | `src/pipeline/backfill_sql.py` | Script idempoten untuk backfill kalender, makro, forecast runs, dan arsip ke PostgreSQL |
 | `src/serve.py` | HTTP FastAPI `:8000` (`/sync`, `/events/forecasts*`, `/events/forecast/refresh` default `fast=True`, `/calendar/refresh`) |
 
-## 3. Menjalankan
+## 3. Panduan Eksekusi
 
 ### Preprocessing & reduksi fitur
 
@@ -133,7 +133,7 @@ uv run python -m src.evaluate.significance
   `macro.lag_days`.
 - `split.train/val/test`, `split.embargo_hours`, `split.walk_forward_folds`.
 
-## 5. Artifact
+## 5. Artefak Pipeline
 
 | Path | Isi |
 |---|---|
@@ -152,7 +152,7 @@ uv run python -m src.evaluate.significance
 | `reports/full_metrics_evaluation.json` | metrik semua model |
 | `reports/full_metrics_evaluation.md` | laporan markdown metrik semua model |
 
-## 6. Testing
+## 6. Pengujian
 
 ```bash
 uv run pytest -q

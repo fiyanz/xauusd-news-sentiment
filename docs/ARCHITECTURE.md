@@ -5,7 +5,7 @@ service pipeline Python, alur data, dan integrasi model ML.
 
 ---
 
-## 1. Struktur Monorepo (Bun + Turborepo)
+## 1. Struktur Monorepo
 
 ```text
 sistem-informasi-market-xauusd/
@@ -28,7 +28,7 @@ sistem-informasi-market-xauusd/
 
 ---
 
-## 2. Alur Data & ML (services/sentiment-analysis)
+## 2. Alur Data dan Machine Learning
 
 ```mermaid
 flowchart TB
@@ -77,11 +77,11 @@ price → intraday → macro → calendar → news → harmonize
       → features → buckets → retrain → evaluate → predict → provenance
 ```
 
-Semua artifact membawa metadata *provenance* (`source`, `generated_at`,
+Semua artefak membawa metadata *provenance* (`source`, `generated_at`,
 `is_simulated`). Bila sumber gagal, nilai yang dikembalikan adalah
-`unavailable`/NaN — bukan pengganti karangan.
+`unavailable`/NaN — bukan data sintetis.
 
-### 2.1 Pilihan representasi teks
+### 2.1 Representasi Teks
 
 | Tahap | Modul | Keterangan |
 |---|---|---|
@@ -90,14 +90,14 @@ Semua artifact membawa metadata *provenance* (`source`, `generated_at`,
 | Reduksi blok | `features/reduce.py` | PCA per blok (macro/topic/interaction/tfidf), 90% varians |
 | Bobot topik | `features/topic_weights.py` | SMD return train, clip 0,25–2,0 |
 
-### 2.2 Pipeline realtime
+### 2.2 Pipeline Realtime
 
 `src/pipeline/realtime.py` menjalankan siklus sync penuh berulang dengan jeda
 `--interval` (default 30 menit). Status tercatat di
 `data/processed/realtime_status.json`; loop berhenti anggun saat Ctrl+C dan
 kegagalan satu siklus tidak menghentikan loop.
 
-### 2.3 Persistensi PostgreSQL (Data Live & Pipeline)
+### 2.3 Persistensi PostgreSQL
 
 Data operasional live dan histori pipeline disimpan ke PostgreSQL (SQL + JSONB)
 melalui `packages/database/src/schema.ts` (20 tabel Drizzle) dan adapter Python
@@ -113,7 +113,7 @@ melalui `packages/database/src/schema.ts` (20 tabel Drizzle) dan adapter Python
 - Parquet training historis berukuran besar tetap berada di disk lokal / Kaggle agar
   beban database produksi tetap ramping dan fokus ke data live serta riwayat analitik.
 
-### 2.4 Pre-Event Deep Learning Forecaster (2-Tahap)
+### 2.4 Pre-Event Deep Learning Forecaster
 
 Modul `src/models/dl_event_forecaster.py` dan `src/process/event_panel.py`
 menjalankan prediksi dua tahap per rilis makro utama (NFP, CPI, PCE, FOMC):
@@ -231,7 +231,7 @@ graph TB
 - Setiap angka analitik dapat ditelusuri ke sumbernya lewat
   `data/processed/provenance.json` dan tabel `pipeline_runs`.
 - Model dilatih di atas fitur nyata; hasil yang tidak signifikan dilaporkan
-  jujur (`sentiment_adds_value: false`), bukan dipaksa terlihat sebagai *alpha*.
+  secara transparan (`sentiment_adds_value: false`), bukan dikemas sebagai *alpha*.
 - **Kontrol keamanan API & service**:
   - `verifyPipelineToken` (`apps/api/src/routes/pipeline-auth.ts`) dan
     `_verify_pipeline_token` (`services/sentiment-analysis/src/serve.py`)

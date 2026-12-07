@@ -7,7 +7,7 @@ Untuk penjelasan *kenapa* sinyal sentimen kadang hilang, baca
 
 ---
 
-## 0. Peta keseluruhan
+## 0. Ringkasan Alur Sistem
 
 ```mermaid
 flowchart TD
@@ -51,7 +51,7 @@ Semua tahap berjalan di `services/sentiment-analysis` (Python). Service TS
 
 ---
 
-## 1. Akuisisi data (4 sumber)
+## 1. Akuisisi Data
 
 | Sumber | File | Isi | Catatan |
 |---|---|---|---|
@@ -61,12 +61,12 @@ Semua tahap berjalan di `services/sentiment-analysis` (Python). Service TS
 | Makro | `data/raw/macro/macro_context.csv` | US10Y, DXY, crude oil, daily | Lag 1 hari saat masuk fitur |
 
 **Kontrak integritas**: bila sumber gagal, tahap menulis `status: unavailable`
-(JSON berbentuk, field null) — **bukan** angka palsu. Ini berlaku di semua
+(JSON berbentuk, field null) — **bukan** data sintetis. Ini berlaku di semua
 layer (TS, HTTP sentiment 503, pipeline).
 
 ---
 
-## 2. Skor sentimen per artikel
+## 2. Penilaian Sentimen per Artikel
 
 Setiap judul/summary artikel diberi dua skor (keduanya selalu disimpan):
 
@@ -81,7 +81,7 @@ Skor ini **per artikel** — belum tahu apa pun soal harga.
 
 ---
 
-## 3. Harmonize: menghubungkan waktu berita dengan harga
+## 3. Harmonisasi Waktu Berita dan Harga
 
 Tahap krusial anti look-ahead (`src/process/harmonize.py`):
 
@@ -99,7 +99,7 @@ Return ke depan hanya menjadi **label**, bukan fitur.
 
 ---
 
-## 4. Fitur per artikel
+## 4. Ekstraksi Fitur per Artikel
 
 Dibangun di atas `dataset_article` (`src/features/`):
 
@@ -115,7 +115,7 @@ Dibangun di atas `dataset_article` (`src/features/`):
 
 ---
 
-## 5. Bucketing 4 jam: unit prediksi model
+## 5. Agregasi Bucket 4 Jam
 
 Model tidak belajar per artikel, melainkan per **bucket 4 jam**
 (`bucketed_features.parquet`, 25.997 baris, 137 kolom). Setiap baris:
@@ -150,12 +150,12 @@ sisanya fitur sentimen kosong (nilai netral 0). Konsekuensinya bagian 9.
 
 ## 6. Label
 
-### 6.1 Label utama (produksi): return kontinu
+### 6.1 Label Utama: Return Kontinu
 
 `ret_4h` — persen return harga 4 jam ke depan dari penutupan bucket.
 Model utama saat ini adalah **regresor** (memprediksi besarnya return).
 
-### 6.2 Label 3 kelas (eksperimen, gaya Forex Factory)
+### 6.2 Label Eksperimental: Klasifikasi 3 Kelas
 
 ```
 ambang = k × vol_pre            (k = 0.5 atau 1.0)
@@ -170,7 +170,7 @@ harga — tidak memakai informasi masa depan.
 
 ---
 
-## 7. Split data (anti look-ahead tingkat kedua)
+## 7. Pembagian Dataset dan Pencegahan Look-Ahead
 
 - Mode `chronological`: urutkan seluruh history, potong 60% train / 20% val /
   20% test **berurutan waktu**, plus **embargo 24 jam** di tiap perbatasan
@@ -183,7 +183,7 @@ Aturan: model **tidak pernah** belajar dari data test; test hanya diuji sekali.
 
 ---
 
-## 8. Training (`src/models/train.py`)
+## 8. Pelatihan Model
 
 1. **4 kandidat**: Random Forest, XGBoost, LightGBM, Ridge (linear).
 2. **Walk-forward CV 5 lipatan** (`TimeSeriesSplit`): tiap lipatan model
@@ -203,7 +203,7 @@ Champion saat ini: **Ridge_Linear** (dipilih CV, bukan manual).
 
 ---
 
-## 9. Evaluasi jujur (`src/evaluate/`)
+## 9. Evaluasi Model
 
 Tiga lapisan bukti, hasilnya di `reports/significance.json`:
 
@@ -211,13 +211,14 @@ Tiga lapisan bukti, hasilnya di `reports/significance.json`:
 - **Rank IC** (Spearman prediksi ↔ realisasi): mengukur apakah peringkat
   prediksi mengikuti peringkat realisasi. Champion: IC 0.0338, p=0.015.
 - **Hit ratio** pada gerak signifikan (|return| > 0.5×vol): 51.8% (p=0.028).
-  R2 negatf tidak mengherankan di pasar efisien — yang dicari korelasi
+  R² negatif tidak mengherankan di pasar efisien — yang dicari korelasi
   peringkat, bukan penjelasan varians.
 
 ### 9.2 Model penuh vs baseline tanpa-sentimen
 - Paired bootstrap 1.000×: resample baris test yang sama, hitung selisih IC.
 - Hasil saat ini: ΔIC −0.001, p=0.562 → **`sentiment_adds_value: false`**
-  (dilaporkan apa adanya — invariant *Honesty*: tidak dikemas jadi alpha).
+  (hasil dilaporkan secara transparan sesuai invarian *Honesty*, bukan dikemas
+  seolah menjadi *alpha*).
 
 ### 9.3 Kontrol negatif
 Fitur diacak (shuffled) → IC harus ~0. Champion: −0.0207 (gagal menemukan
@@ -246,7 +247,7 @@ Eksperimen lanjutan (hanya bucket dengan berita) masih berjalan.
 
 ## 10. Output
 
-### 10.1 Artifact (ditulis service sentiment, single writer)
+### 10.1 Artefak Pipeline
 
 | Artifact | Isi |
 |---|---|
@@ -256,7 +257,7 @@ Eksperimen lanjutan (hanya bucket dengan berita) masih berjalan.
 | `data/processed/latest_prediction.json` | Prediksi live terbaru |
 | `data/processed/provenance.json` | Manifest: setiap artifact punya `{source, generated_at, is_simulated}` — di-merge, tidak di-replace |
 
-### 10.2 Prediksi live (`src/models/predict.py`)
+### 10.2 Inferensi Live
 
 Fitur terakhir (bucket berjalan) → `bundle.reducer.transform` →
 `bundle.champion_model.predict` → JSON:
@@ -274,16 +275,16 @@ Fitur terakhir (bucket berjalan) → `bundle.reducer.transform` →
 Service HTTP (`src/serve.py`, port 8000):
 - `POST /sync` — jalankan pipeline (single-flight: 409 bila sedang jalan)
 - `GET /sync/status`, `GET /prediction`, `GET /health`
-- Gagal = 503, **bukan** data karangan.
+- Gagal = 503, **bukan** data sintetis.
 
-### 10.3 Konsumsi di terminal web
+### 10.3 Integrasi dengan Terminal Web
 
 `apps/api` (:4000) mengambil `/prediction` dan `/sync` → cache; `apps/web`
 menampilkan panel "dampak berita" di terminal chart. Bila service down:
-web fallback membaca artifact lokal; bila itu juga tak ada: response
-`unavailable` — model tidak pernah berbohong.
+web fallback membaca artefak lokal; bila itu juga tak ada: response
+`unavailable` — kontrak integritas data tetap dijaga.
 
-### 10.4 Pre-Event Macro Forecaster (2-Tahap) & Persistensi PostgreSQL
+### 10.4 Pre-Event Macro Forecaster dan Persistensi PostgreSQL
 
 Selain model arah 4H, pipeline menjalankan Pre-Event Forecaster 2-tahap
 (`src/models/dl_event_forecaster.py`, `src/process/event_panel.py`) untuk
@@ -306,7 +307,7 @@ Selain model arah 4H, pipeline menjalankan Pre-Event Forecaster 2-tahap
 
 ---
 
-## 11. Alur satu hari operasional
+## 11. Siklus Operasional Harian
 
 ```mermaid
 sequenceDiagram
@@ -331,9 +332,10 @@ sequenceDiagram
   ada artikel **baru** (dedup URL persisten di `news_watcher_state.json`),
   `run_full_sync` dijalankan sekali sehingga `latest_prediction.json` selalu
   diperbarui tepat saat berita masuk — bukan tiap interval. Fallback: sync
-  paksa bila 3 jam tanpa berita (anti basi). Siklus pertama selalu sync untuk
-  baseline. Tidak ada artikel yang dikarang demi memicu sync; feed gagal →
-  tidak ada trigger, dicatat di `news_watcher_status.json`.
+  terjadwal dijalankan bila 3 jam tanpa berita untuk mencegah data usang. Siklus
+  pertama selalu melakukan sync untuk baseline. Tidak ada artikel sintetis yang
+  dibuat demi memicu sync; apabila feed gagal → tidak ada trigger dan status
+  dicatat di `news_watcher_status.json`.
 - Retraining otomatis setiap sync (jaga model tidak basi); bila sampel
   < `MIN_SAMPLES=20`, stage skip dan **model lama dipertahankan** — tidak
   pernah menimpa champion dengan training noise.
@@ -354,4 +356,4 @@ sequenceDiagram
 | **Baseline tanpa-sentimen** | Model dengan fitur event+makro+waktu saja; pembanding untuk klaim "sentimen menambah nilai" |
 | **Champion** | Model terpilih berdasarkan skor CV (bukan manual) |
 | **Provenance** | Manifest asal, waktu pembuatan, dan flag simulasi tiap artifact |
-| **Unavailable** | Kontrak kegagalan: response berbentuk, field null, bukan angka palsu |
+| **Unavailable** | Kontrak kegagalan: response berbentuk, field null, bukan data sintetis |

@@ -26,7 +26,7 @@ api/worker/migrate/sentiment ──→ db:5432 / PostgreSQL (TiDB Cloud PG saat 
 | `postgres:16.6-alpine` | database | ~250 MB |
 | `nginx:1.27-alpine` | reverse proxy | ~50 MB |
 
-Catatan ukuran (jangan kaget, ini wajar untuk dependency yang di-lock):
+Catatan ukuran image:
 
 - **app 1,03 GB** (bukan ~280 MB estimasi awal): `bun install --production`
   memasang production deps SEMUA workspace termasuk `apps/web`
@@ -53,7 +53,7 @@ Catatan ukuran (jangan kaget, ini wajar untuk dependency yang di-lock):
   (lihat §5) — pipeline butuh sejarah harga penuh sejak 2010 yang tidak
   bisa di-backfill yfinance.
 
-## 2. Spek minimum VPS
+## 2. Spesifikasi Minimum VPS
 
 - **2 vCPU / 4 GB RAM / 25 GB disk** (torch CPU + Postgres + total image
   ~5 GB + volume data ~600 MB + ruang build/rollback). Disarankan RAM 4 GB+
@@ -63,7 +63,7 @@ Catatan ukuran (jangan kaget, ini wajar untuk dependency yang di-lock):
 - Port 80 terbuka (security group/firewall). Port 443 bila menambahkan TLS
   (di luar scope compose ini — bisa pakai Caddy/Cloudflare di depan nginx).
 
-## 3. Install Docker (sekali)
+## 3. Instalasi Docker
 
 ```bash
 curl -fsSL https://get.docker.com | sh
@@ -71,7 +71,7 @@ sudo usermod -aG docker $USER   # logout/login lagi setelah ini
 docker compose version          # pastikan Compose v2 tersedia
 ```
 
-## 4. Clone + konfigurasi
+## 4. Kloning Repositori dan Konfigurasi
 
 ```bash
 sudo mkdir -p /opt && sudo chown $USER /opt
@@ -100,7 +100,7 @@ dan `NODE_ENV=production` sudah di-set otomatis oleh `compose.yaml`.
 > TIDAK mengubah password di database (harus `ALTER USER` manual atau
 > reset volume). Simpan password yang dipakai saat init baik-baik.
 
-## 5. Deploy pertama: SEEDING volume (WAJIB) + pull + jalankan
+## 5. Deployment Awal dan Seeding Volume
 
 Volume `sentiment-data` fresh = kosong, sedangkan `data/` sengaja tidak
 dibake ke image. Tanpa seeding, pipeline tidak punya sejarah harga penuh
@@ -190,7 +190,7 @@ curl -X POST -H "x-pipeline-token: $PIPELINE_SYNC_TOKEN" \
   `unavailable` sampai sync pertama selesai (worker otomatis trigger saat
   start, atau trigger manual di atas).
 
-## 7. Update (rilis baru)
+## 7. Pembaruan Rilis
 
 Push ke `main` → GitHub Actions (`.github/workflows/deploy.yml`) membangun
 3 image (tag `sha-<commit>` + `latest`) ke GHCR. Bila secrets SSH diisi,
@@ -222,7 +222,7 @@ docker compose -f compose.yaml up -d
 Rollback migration TIDAK otomatis — bila skema berubah tidak-kompatibel,
 pulihkan dulu (lihat §8) atau siapkan migration down manual.
 
-## 8. Peringatan data & perintah destruktif
+## 8. Pengelolaan Data dan Perintah Destruktif
 
 - **`docker compose down -v` MENGHAPUS `pgdata` DAN `sentiment-data`** —
   semua berita ter-ingest, hasil sync, dan prediksi hilang permanen.
@@ -273,7 +273,7 @@ Pastikan image GHCR bisa di-pull VPS: package visibility **public**, atau
 `DEPLOY_PATH` harus clone git yang bersih (job deploy menjalankan
 `git pull --ff-only`; edit lokal di VPS membuat deploy gagal aman).
 
-## 10. Development dengan Docker (opsional)
+## 10. Lingkungan Pengembangan Docker
 
 ```bash
 docker compose up --build        # otomatis load compose.override.yaml (dev)
@@ -284,7 +284,7 @@ Override dev: bind mount source, `tsx watch` (api/worker), `next dev` (web),
 `uvicorn --reload` (sentiment), port debug 3000/4000/8000/5432 dibuka ke host.
 Jangan pakai mode ini di server.
 
-## 11. Catatan teknis / known limitations
+## 11. Catatan Teknis dan Keterbatasan
 
 - **Node type stripping**: `packages/*` menunjuk `main` ke `src/index.ts`
   (gaya bun). Runtime `node:22-slim` (≥ 22.18, terverifikasi 22.23.5) memuat
