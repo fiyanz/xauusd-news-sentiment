@@ -120,12 +120,12 @@ function buildProvidersInventory(sentimentBaseUrl: string) {
     },
     sentimentMl: {
       role: "sentiment",
-      label: "Model ML 4H & FinBERT (Python Service)",
+      label: "Model Event Makro DL & Sentimen (Python Service)",
       configured: true,
       baseUrl: sentimentBaseUrl,
-      model: "champion_fair_model",
+      model: "PyTorch DL + VADER/FinBERT",
       keyMasked: null,
-      endpoint: "/api/v1/analytics/macro-sentiment/latest",
+      endpoint: "/api/v1/analytics/event-forecasts",
       requiredEnv: ["SENTIMENT_SERVICE_URL"],
     },
     derivDemo: {

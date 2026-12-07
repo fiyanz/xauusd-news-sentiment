@@ -1,4 +1,14 @@
-import { pgTable, text, integer, doublePrecision, boolean, timestamp, index } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  integer,
+  doublePrecision,
+  boolean,
+  timestamp,
+  index,
+  jsonb,
+  primaryKey,
+} from "drizzle-orm/pg-core";
 
 export const eventTypes = pgTable("event_types", {
   id: text("id").primaryKey(),
@@ -16,11 +26,20 @@ export const economicReleases = pgTable(
     id: text("id").primaryKey(),
     eventTypeId: text("event_type_id").notNull().references(() => eventTypes.id),
     releaseDateUtc: integer("release_date_utc").notNull(),
-    actual: doublePrecision("actual").notNull(),
+    actual: doublePrecision("actual"),
     forecast: doublePrecision("forecast"),
     previous: doublePrecision("previous"),
-    surpriseVal: doublePrecision("surprise_val").notNull(),
-    zScore: doublePrecision("z_score").notNull(),
+    surpriseVal: doublePrecision("surprise_val"),
+    zScore: doublePrecision("z_score"),
+    eventName: text("event_name"),
+    currency: text("currency").notNull().default("USD"),
+    impact: text("impact").notNull().default("HIGH"),
+    historicalStdDev: doublePrecision("historical_std_dev"),
+    source: text("source"),
+    forecastSource: text("forecast_source"),
+    surpriseMethod: text("surprise_method"),
+    isSimulated: boolean("is_simulated").notNull().default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("releases_event_type_idx").on(table.eventTypeId),
@@ -225,5 +244,168 @@ export const tradeExecutions = pgTable(
   },
   (table) => [
     index("trade_executions_status_idx").on(table.status, table.createdAt),
+  ]
+);
+
+/** Audit log revisi kalender ekonomi (perubahan konsensus forecast atau revisi actual). */
+export const economicReleaseRevisions = pgTable(
+  "economic_release_revisions",
+  {
+    id: text("id").primaryKey(),
+    releaseId: text("release_id")
+      .notNull()
+      .references(() => economicReleases.id, { onDelete: "cascade" }),
+    actual: doublePrecision("actual"),
+    forecast: doublePrecision("forecast"),
+    previous: doublePrecision("previous"),
+    source: text("source"),
+    forecastSource: text("forecast_source"),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("release_revisions_release_obs_idx").on(table.releaseId, table.observedAt.desc()),
+  ]
+);
+
+/** Seri makro harian ternormalisasi (US10Y, US2Y, DXY, Oil, ZQ, FedFunds, 2s10s). */
+export const macroDailyObservations = pgTable(
+  "macro_daily_observations",
+  {
+    obsDate: text("obs_date").notNull(),
+    seriesCode: text("series_code").notNull(),
+    rawClose: doublePrecision("raw_close"),
+    close: doublePrecision("close"),
+    delta1d: doublePrecision("delta_1d"),
+    delta5d: doublePrecision("delta_5d"),
+    lag1d: doublePrecision("lag_1d"),
+    isSimulated: boolean("is_simulated").notNull().default(false),
+    source: text("source").notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.obsDate, table.seriesCode] }),
+    index("macro_daily_series_date_idx").on(table.seriesCode, table.obsDate.desc()),
+  ]
+);
+
+/** Indikator makro bulanan Point-in-Time (CPI, Core CPI, PPI, UNRATE, Wages). */
+export const macroMonthlyIndicators = pgTable(
+  "macro_monthly_indicators",
+  {
+    seriesId: text("series_id").notNull(),
+    obsMonth: text("obs_month").notNull(),
+    availableUtc: timestamp("available_utc", { withTimezone: true }).notNull(),
+    value: doublePrecision("value").notNull(),
+    momPct: doublePrecision("mom_pct"),
+    yoyPct: doublePrecision("yoy_pct"),
+    delta1m: doublePrecision("delta_1m"),
+    delta3m: doublePrecision("delta_3m"),
+    source: text("source").notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.seriesId, table.obsMonth] }),
+    index("macro_monthly_available_idx").on(table.availableUtc.desc()),
+  ]
+);
+
+/** Log eksekusi pipeline beserta manifest provenance JSONB (menggantikan provenance.json yang ketimpa). */
+export const pipelineRuns = pgTable(
+  "pipeline_runs",
+  {
+    id: text("id").primaryKey(),
+    runType: text("run_type").notNull(), // full_sync | event_forecast_refresh | calendar_refresh | news_watcher_refresh | backfill
+    triggerSource: text("trigger_source").notNull(), // api | worker | news_watcher | cli | manual
+    status: text("status").notNull(), // running | success | partial | failed
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    durationMs: integer("duration_ms"),
+    provenanceJson: jsonb("provenance_json").$type<Record<string, unknown> | null>(),
+    summaryJson: jsonb("summary_json").$type<Record<string, unknown> | null>(),
+    errorMessage: text("error_message"),
+  },
+  (table) => [
+    index("pipeline_runs_type_started_idx").on(table.runType, table.startedAt.desc()),
+  ]
+);
+
+/** Histori append-only hasil inferensi Event Forecaster (Stage 1 + Stage 2 + konteks makro JSONB). */
+export const eventForecastRuns = pgTable(
+  "event_forecast_runs",
+  {
+    id: text("id").primaryKey(),
+    pipelineRunId: text("pipeline_run_id").references(() => pipelineRuns.id, {
+      onDelete: "set null",
+    }),
+    eventCode: text("event_code").notNull(),
+    releaseDate: text("release_date").notNull(),
+    releaseTimestampUtc: timestamp("release_timestamp_utc", { withTimezone: true }).notNull(),
+    inferenceMode: text("inference_mode").notNull(),
+    modelEngine: text("model_engine").notNull(),
+    modelName: text("model_name"),
+    predictedP50: doublePrecision("predicted_p50"),
+    fomcPredictedAction: text("fomc_predicted_action"),
+    expectedXauBias: text("expected_xau_bias"),
+    expectedMedianPips: doublePrecision("expected_median_pips"),
+    volatilityRegime: text("volatility_regime"),
+    isPreReleaseLock: boolean("is_pre_release_lock").notNull().default(false),
+    payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull(),
+    generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("event_forecast_runs_event_rel_idx").on(
+      table.eventCode,
+      table.releaseDate,
+      table.generatedAt.desc()
+    ),
+    index("event_forecast_runs_gen_idx").on(table.generatedAt.desc()),
+  ]
+);
+
+/** Arsip permanen Prediksi vs Aktual (OOS Walk-Forward & Live Pre-Release yang immutable setelah ter-grade). */
+export const eventForecastArchive = pgTable(
+  "event_forecast_archive",
+  {
+    dataset: text("dataset").notNull(), // macro | xau
+    recordId: text("record_id").notNull(),
+    source: text("source").notNull(), // oos_walk_forward | live_pre_release
+    status: text("status").notNull(), // pending | graded
+    eventCode: text("event_code").notNull(),
+    releaseDate: text("release_date").notNull(),
+    releaseTimestampUtc: timestamp("release_timestamp_utc", { withTimezone: true }),
+    modelName: text("model_name"),
+    predictedP50: doublePrecision("predicted_p50"),
+    actualValue: doublePrecision("actual_value"),
+    absError: doublePrecision("abs_error"),
+    within80Interval: boolean("within_80_interval"),
+    directionHit: boolean("direction_hit"),
+    recordJson: jsonb("record_json").$type<Record<string, unknown>>().notNull(),
+    forecastSavedAt: timestamp("forecast_saved_at", { withTimezone: true }),
+    gradedAt: timestamp("graded_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.dataset, table.recordId] }),
+    index("event_archive_filter_idx").on(
+      table.dataset,
+      table.source,
+      table.eventCode,
+      table.releaseDate.desc()
+    ),
+  ]
+);
+
+/** Evaluasi model walk-forward, scoreboard, dan uji signifikansi (JSONB). */
+export const modelEvaluations = pgTable(
+  "model_evaluations",
+  {
+    id: text("id").primaryKey(),
+    evalType: text("eval_type").notNull(), // event_walk_forward | event_scoreboard | significance
+    modelEngine: text("model_engine").notNull(),
+    generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
+    payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull(),
+  },
+  (table) => [
+    index("model_evaluations_type_gen_idx").on(table.evalType, table.generatedAt.desc()),
   ]
 );

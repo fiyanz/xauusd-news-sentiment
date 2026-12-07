@@ -10,7 +10,6 @@ import {
   type IndicatorToggles,
 } from "../lib/indicators";
 import {
-  computeAnchoredTargetPrice,
   computeDayChangePct,
   createSseFeedController,
   type LiveTick,
@@ -18,7 +17,6 @@ import {
 import ChartViewPicker from "../components/chart-view-picker";
 import IndicatorLearnPanel from "../components/indicator-learn";
 import IndicatorPicker from "../components/indicator-picker";
-import ModelExplainPanel from "../components/model-explain";
 import NewsPanel from "../components/news-panel";
 import AgentPanel from "../components/agent-panel";
 import EventForecastPanel from "../components/event-forecast-panel";
@@ -45,8 +43,8 @@ import {
   EmptyNote,
   Footnote,
   ActionButton,
+  InfoHint,
   ProvenanceTag,
-  toneText,
   type Tone,
 } from "../components/dock-ui";
 
@@ -84,11 +82,6 @@ const BULAN_ID = [
   "Des",
 ];
 
-function fmtP(p: number | null | undefined): string {
-  if (p === null || p === undefined || !Number.isFinite(p)) return "n/a";
-  return p < 0.001 ? "<0,001" : p.toFixed(3).replace(".", ",");
-}
-
 function formatDateId(dateStr: string | null | undefined, dateUtc?: number): string {
   if (dateUtc && Number.isFinite(dateUtc)) {
     const d = new Date(dateUtc * 1000);
@@ -103,14 +96,44 @@ function formatDateId(dateStr: string | null | undefined, dateUtc?: number): str
   return `${String(d.getUTCDate()).padStart(2, "0")} ${BULAN_ID[d.getUTCMonth()] ?? ""} ${d.getUTCFullYear()}`;
 }
 
+function formatWibAndUtcFromEpoch(dateUtc?: number, dateStr?: string | null, timeUtcStr?: string | null): { wib: string; utc: string } {
+  if (dateUtc && Number.isFinite(dateUtc)) {
+    const d = new Date(dateUtc * 1000);
+    const wib = new Date(dateUtc * 1000 + 7 * 3600_000);
+    const wDay = String(wib.getUTCDate()).padStart(2, "0");
+    const wMon = BULAN_ID[wib.getUTCMonth()] ?? "";
+    const uDay = String(d.getUTCDate()).padStart(2, "0");
+    const uMon = BULAN_ID[d.getUTCMonth()] ?? "";
+    return {
+      wib: `${wDay} ${wMon} ${wib.getUTCFullYear()} · ${wib.toISOString().slice(11, 16)} WIB`,
+      utc: `${uDay} ${uMon} ${d.toISOString().slice(11, 16)} UTC`,
+    };
+  }
+  return {
+    wib: `${formatDateId(dateStr)} ${timeUtcStr ? `· ${timeUtcStr}` : ""}`.trim(),
+    utc: timeUtcStr ?? "",
+  };
+}
+
+function formatWibChipFromIso(raw: string | null | undefined): string {
+  if (!raw) return "--";
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return "--";
+  const wib = new Date(d.getTime() + 7 * 3600_000);
+  const dd = String(wib.getUTCDate()).padStart(2, "0");
+  const mon = BULAN_ID[wib.getUTCMonth()] ?? "";
+  return `${dd} ${mon} · ${wib.toISOString().slice(11, 16)} WIB`;
+}
+
 function formatIsoShortUtc(raw: string | null | undefined): string {
   if (!raw) return "--";
   const normalized = raw.includes("T") ? raw : raw.replace(" UTC", "Z").replace(" ", "T");
   const d = new Date(normalized.endsWith("Z") || normalized.includes("+") ? normalized : `${normalized}Z`);
   if (Number.isNaN(d.getTime())) return raw;
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  const mon = BULAN_ID[d.getUTCMonth()] ?? "";
-  return `${day} ${mon} · ${d.toISOString().slice(11, 16)} UTC`;
+  const wib = new Date(d.getTime() + 7 * 3600_000);
+  const day = String(wib.getUTCDate()).padStart(2, "0");
+  const mon = BULAN_ID[wib.getUTCMonth()] ?? "";
+  return `${day} ${mon} · ${wib.toISOString().slice(11, 16)} WIB`;
 }
 
 function eventUnitFor(codeOrName: string | null | undefined): { suffix: string; decimals: number } {
@@ -153,11 +176,11 @@ export default function MarketTradingTerminal() {
   dockHeightRef.current = dockHeight;
 
   const dockMax = useCallback(
-    () =>
-      Math.max(
-        DOCK_MIN,
-        (typeof window !== "undefined" ? window.innerHeight : 900) - CHROME_H - CHART_MIN
-      ),
+    () => {
+      if (typeof window === "undefined") return 900 - CHROME_H - CHART_MIN;
+      const effChrome = window.innerWidth < 1536 ? 76 : CHROME_H;
+      return Math.max(DOCK_MIN, window.innerHeight - effChrome - CHART_MIN);
+    },
     []
   );
 
@@ -182,8 +205,6 @@ export default function MarketTradingTerminal() {
   const [dailyDigestData, setDailyDigestData] = useState<any>(null);
   const [dailyDigestContent, setDailyDigestContent] = useState<string>("");
   const [cotData, setCotData] = useState<any>(null);
-  const [macroPrediction, setMacroPrediction] = useState<any>(null);
-  const [significance, setSignificance] = useState<any>(null);
   const [eventForecasts, setEventForecasts] = useState<EventForecastBundleResponse | null>(null);
   const [refreshingForecasts, setRefreshingForecasts] = useState(false);
   const lastSseAtRef = useRef<number>(0);
@@ -227,10 +248,6 @@ export default function MarketTradingTerminal() {
             typeof parsedView.showMacroMarkers === "boolean"
               ? parsedView.showMacroMarkers
               : DEFAULT_CHART_VIEW.showMacroMarkers,
-          showTargetLine:
-            typeof parsedView.showTargetLine === "boolean"
-              ? parsedView.showTargetLine
-              : DEFAULT_CHART_VIEW.showTargetLine,
           showVolume:
             typeof parsedView.showVolume === "boolean"
               ? parsedView.showVolume
@@ -463,29 +480,7 @@ export default function MarketTradingTerminal() {
           }
         }
 
-        // 6. AI Macro-Sentiment Prediction
-        let macroRes = await fetch("/api/market/macro-sentiment").catch(
-          () => null
-        );
-        if (!macroRes || !macroRes.ok) {
-          macroRes = await fetch(
-            "/api/v1/analytics/macro-sentiment/latest",
-            { signal: AbortSignal.timeout(4000) }
-          ).catch(() => null);
-        }
-        if (macroRes && macroRes.ok) {
-          const m = await macroRes.json();
-          setMacroPrediction(m.status === "unavailable" ? null : m);
-        }
-
-        // 7. Signifikansi statistik model (reports/significance.json)
-        const sigRes = await fetch("/api/market/significance").catch(() => null);
-        if (sigRes && sigRes.ok) {
-          const s = await sigRes.json();
-          setSignificance(s.status === "ok" ? s.significance : null);
-        }
-
-        // 8. Pre-Event Macro Forecaster & Direct XAU/USD Release Impact
+        // 6. Pre-Event Macro Forecaster & Direct XAU/USD Release Impact
         const evFcRes = await fetch("/api/v1/analytics/event-forecasts", {
           cache: "no-store",
           signal: AbortSignal.timeout(5000),
@@ -648,38 +643,13 @@ export default function MarketTradingTerminal() {
     ) ??
     null;
 
-  // Jangkarkan target harga proyeksi ke harga live Deriv Spot bila tersedia,
-  // supaya target & selisih $ tetap konsisten dengan grafik.
-  const {
-    refPrice: predRefPrice,
-    targetPrice: anchoredTargetPrice,
-    deltaUsd: anchoredDeltaUsd,
-    deltaPips: anchoredDeltaPips,
-  } = computeAnchoredTargetPrice(
-    livePrice?.price,
-    macroPrediction?.current_price,
-    macroPrediction?.predicted_return_pct,
-    macroPrediction?.predicted_target_price
-  );
-  const predReturnPct =
-    typeof macroPrediction?.predicted_return_pct === "number"
-      ? macroPrediction.predicted_return_pct
-      : null;
-
-  const signalTone: Tone =
-    macroPrediction?.signal === "BULLISH"
-      ? "blue"
-      : macroPrediction?.signal === "BEARISH"
-      ? "red"
-      : "yellow";
-
   const tabs: { id: typeof activeBottomTab; full: string; short: string }[] = [
-    { id: "ai-intel", full: "Ringkasan", short: "Ringkasan" },
+    { id: "ai-intel", full: "Prediksi Event", short: "Prediksi" },
     { id: "news", full: "Berita & Dampak", short: "Berita" },
     { id: "event-study", full: "Studi Event", short: "Event" },
     { id: "calendar", full: "Kalender Ekonomi", short: "Kalender" },
     { id: "daily-digest", full: "Laporan Harian", short: "Laporan" },
-    { id: "belajar", full: "Panduan Indikator", short: "Panduan" },
+    { id: "belajar", full: "Panduan & Istilah", short: "Panduan" },
   ];
 
   const isUpcomingEvent = (e: any) =>
@@ -752,17 +722,17 @@ export default function MarketTradingTerminal() {
       }`}
       suppressHydrationWarning
     >
-      {/* Top Bar terpadu: instrumen, timeframe, pemilih indikator, harga live, dan proyeksi 4H */}
-      <header className="h-12 shrink-0 border-b border-ex-border bg-ex-surface flex items-center justify-between gap-3 px-4 text-xs z-30">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2 shrink-0">
+      {/* Top Bar terpadu: instrumen, timeframe, pemilih indikator, harga live, dan agenda makro */}
+      <header className="min-h-12 shrink-0 border-b border-ex-border bg-ex-surface flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-2.5 sm:px-4 py-1.5 text-xs z-30">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <span className="w-2 h-2 rounded-full bg-ex-yellow inline-block" />
-            <span className="font-semibold text-ex-text text-sm tracking-tight whitespace-nowrap">
+            <span className="font-semibold text-ex-text text-xs sm:text-sm tracking-tight whitespace-nowrap">
               XAU/USD
             </span>
           </div>
 
-          <div className="flex items-center bg-ex-bg border border-ex-border rounded-md p-0.5">
+          <div className="flex items-center bg-ex-bg border border-ex-border rounded-md p-0.5 shrink-0">
             {["15m", "30m", "1h", "4h"].map((tf) => (
               <button
                 key={tf}
@@ -772,7 +742,7 @@ export default function MarketTradingTerminal() {
                     localStorage.setItem("xau_terminal_tf", tf);
                   } catch {}
                 }}
-                className={`px-2.5 py-0.5 text-xs font-medium rounded transition-colors ${
+                className={`px-1.5 sm:px-2.5 py-0.5 text-[11px] sm:text-xs font-medium rounded transition-colors ${
                   activeTf === tf
                     ? "bg-ex-blue text-white"
                     : "text-ex-muted hover:text-ex-text"
@@ -787,51 +757,30 @@ export default function MarketTradingTerminal() {
           <ChartViewPicker value={chartView} onChange={handleChartViewChange} />
         </div>
 
-        <div className="flex items-center gap-4 shrink-0">
-          {macroPrediction && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveBottomTab("ai-intel");
-                setDockCollapsed(false);
-              }}
-              title="Buka ringkasan proyeksi 4 jam"
-              className="hidden md:inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-ex-bg border border-ex-border text-xs hover:border-ex-muted/40 transition-colors"
-            >
-              <span className="text-ex-muted">Proyeksi 4H</span>
-              <span className={`font-semibold tabular-nums ${toneText[signalTone]}`}>
-                {macroPrediction.signal === "BULLISH"
-                  ? "Menguat"
-                  : macroPrediction.signal === "BEARISH"
-                  ? "Melemah"
-                  : "Netral"}{" "}
-                ${anchoredTargetPrice != null ? anchoredTargetPrice.toFixed(2) : "--"}
-              </span>
-            </button>
-          )}
-
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto 2xl:order-3">
           <button
             type="button"
             onClick={toggleAgentDrawer}
             aria-expanded={agentOpen}
             title="Buka/Tutup slide panel kanan Hermes XAUUSD AI Agent"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border text-xs font-medium transition-colors whitespace-nowrap ${
               agentOpen
                 ? "bg-ex-blue text-white border-ex-blue"
                 : "bg-ex-blue/10 border-ex-blue/30 text-ex-blue hover:bg-ex-blue/20"
             }`}
           >
             <Bot className="w-3.5 h-3.5" />
-            <span>AI Agent</span>
+            <span className="hidden sm:inline">AI Agent</span>
+            <span className="sm:hidden">AI</span>
           </button>
 
-          <div className="flex items-baseline gap-2 tabular-nums">
-            <span className="text-sm font-semibold text-ex-text">
+          <div className="flex items-baseline gap-1.5 sm:gap-2 tabular-nums">
+            <span className="text-xs sm:text-sm font-semibold text-ex-text">
               {livePrice ? livePrice.price.toFixed(2) : "--"}
             </span>
             {dayChange && (
               <span
-                className={`text-xs font-medium ${
+                className={`text-[11px] sm:text-xs font-medium ${
                   dayChange.pct >= 0 ? "text-ex-blue" : "text-ex-red"
                 }`}
                 title="Perubahan intraday sejak pembukaan hari UTC"
@@ -845,7 +794,7 @@ export default function MarketTradingTerminal() {
           {currentSessions.length > 0 && (
             <span
               title={`Sesi aktif: ${currentSessions.map((s) => `${s.label} (${s.rangeUtc})`).join(", ")}`}
-              className="hidden lg:inline-flex items-center gap-1.5 text-xs text-ex-muted"
+              className="hidden 2xl:inline-flex items-center gap-1.5 text-xs text-ex-muted whitespace-nowrap"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-ex-blue" />
               <span>{currentSessions.map((s) => s.label).join(" · ")}</span>
@@ -858,10 +807,72 @@ export default function MarketTradingTerminal() {
             </Badge>
           )}
 
-          <span className="hidden sm:inline text-xs text-ex-muted tabular-nums whitespace-nowrap">
+          <span className="hidden xl:inline text-xs text-ex-muted tabular-nums whitespace-nowrap">
             {currentTimeUtc || "--:--:-- UTC"}
           </span>
         </div>
+
+        {eventForecasts?.next_primary_event && (() => {
+          const ev = eventForecasts.next_primary_event;
+          const rangePips =
+            ev.xau_impact.predicted_release_range_pips ??
+            ev.xau_impact.typical_release_range_pips ??
+            0;
+          const rangeUsd = ev.xau_impact.predicted_release_range_usd ?? rangePips / 10;
+          const volReg = ev.xau_impact.volatility_regime;
+          const bias = ev.xau_impact.expected_bias;
+          const rangeToneClass =
+            volReg === "TINGGI"
+              ? "text-ex-red"
+              : volReg === "SEDANG" || volReg === "NORMAL"
+              ? "text-ex-yellow"
+              : "text-ex-text";
+          return (
+            <div className="order-3 2xl:order-2 w-full 2xl:w-auto flex items-center min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveBottomTab("ai-intel");
+                  setDockCollapsed(false);
+                }}
+                title="Klik untuk detail probabilitas Stage 1 & 3 skenario XAU/USD Stage 2"
+                className="w-full 2xl:w-auto overflow-x-auto dock-scroll inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-ex-bg border border-ex-border text-[11px] sm:text-xs hover:border-ex-muted/40 transition-colors tabular-nums whitespace-nowrap"
+              >
+                <span className="text-ex-muted shrink-0">Agenda</span>
+                <span className="font-semibold text-ex-text shrink-0">
+                  {ev.event_code.toUpperCase()} · {formatWibChipFromIso(ev.release_timestamp_utc)}
+                </span>
+                <span className="text-ex-border shrink-0">|</span>
+                <span className={`font-semibold shrink-0 ${rangeToneClass}`}>
+                  Potensi Gerak ~${rangeUsd.toFixed(1)} ({Math.round(rangePips)}p)
+                </span>
+                {(bias === "BULLISH" || bias === "BEARISH") && (
+                  <span
+                    className={`font-semibold shrink-0 ${
+                      bias === "BULLISH" ? "text-ex-blue" : "text-ex-red"
+                    }`}
+                  >
+                    · Bias {bias === "BULLISH" ? "NAIK" : "TURUN"}
+                  </span>
+                )}
+                {volReg ? (
+                  <span
+                    className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      volReg === "TINGGI"
+                        ? "bg-ex-red/15 text-ex-red"
+                        : volReg === "RENDAH"
+                        ? "bg-white/[0.06] text-ex-muted"
+                        : "bg-ex-yellow/15 text-ex-yellow"
+                    }`}
+                    title="Regime volatilitas 1 jam rilis lintas 4 event"
+                  >
+                    Vol {volReg}
+                  </span>
+                ) : null}
+              </button>
+            </div>
+          );
+        })()}
       </header>
 
       {/* Area kerja utama: kolom kiri (chart + dock) dan right slide drawer AI Agent */}
@@ -910,8 +921,8 @@ export default function MarketTradingTerminal() {
           )}
 
           {/* Navigasi tab dock */}
-          <div className="min-h-10 shrink-0 border-b border-ex-border flex flex-wrap items-center gap-x-5 gap-y-1 px-5 py-1 text-xs bg-ex-surface">
-            <div className="flex items-center gap-4 sm:gap-6 order-1 overflow-x-auto dock-scroll">
+          <div className="min-h-10 shrink-0 border-b border-ex-border flex flex-wrap items-center gap-x-4 gap-y-1 px-3 sm:px-5 py-1 text-xs bg-ex-surface">
+            <div className="flex items-center gap-4 sm:gap-6 order-1 min-w-0 flex-1 md:flex-initial overflow-x-auto dock-scroll">
               {tabs.map((t) => (
                 <button
                   key={t.id}
@@ -977,25 +988,10 @@ export default function MarketTradingTerminal() {
                   )}
                 </>
               ) : (
-                <>
-                  <span>
-                    Model:{" "}
-                    <strong className="font-medium text-ex-text">
-                      {significance?.champion_name || "Belum tersedia"}
-                    </strong>
-                  </span>
-                  {significance && (
-                    <span className="hidden sm:inline">
-                      Akurasi arah{" "}
-                      <strong className="font-medium text-ex-blue">
-                        {(significance.hit_ratio_sig * 100).toFixed(1)}%
-                      </strong>
-                    </span>
-                  )}
-                </>
+                <span>Menunggu proyeksi event makro...</span>
               )}
               <span className="hidden lg:inline text-ex-muted/70">
-                Riset &amp; edukasi (FR-10)
+                Riset &amp; edukasi pasar
               </span>
             </div>
           </div>
@@ -1031,10 +1027,6 @@ export default function MarketTradingTerminal() {
                           ).toFixed(1)}
                           p
                         </Badge>
-                      ) : macroPrediction ? (
-                        <Badge tone={signalTone}>
-                          {macroPrediction.prediction_horizon || "4 Jam"}
-                        </Badge>
                       ) : null
                     }
                     actions={
@@ -1062,126 +1054,6 @@ export default function MarketTradingTerminal() {
                       bundle={eventForecasts}
                       livePrice={livePrice?.price ?? null}
                     />
-
-                    <Section label="Model 4H Sekunder (Intraday Regime)">
-                      {macroPrediction ? (
-                        <details className="group">
-                          <summary className="cursor-pointer text-xs text-ex-muted hover:text-ex-text flex items-center justify-between py-1">
-                            <span>
-                              Sinyal 4H saat ini:{" "}
-                              <strong className={toneText[signalTone]}>
-                                {macroPrediction.signal === "BULLISH"
-                                  ? "Menguat (Bullish)"
-                                  : macroPrediction.signal === "BEARISH"
-                                  ? "Melemah (Bearish)"
-                                  : "Datar (Netral)"}
-                              </strong>{" "}
-                              {predReturnPct != null &&
-                                `(${predReturnPct >= 0 ? "+" : ""}${predReturnPct.toFixed(2)}% · Keyakinan ${
-                                  macroPrediction.confidence_pct ?? "n/a"
-                                }%)`}
-                            </span>
-                            <span className="text-[11px] text-ex-muted group-open:hidden">
-                              Lihat detail 4H
-                            </span>
-                            <span className="text-[11px] text-ex-muted hidden group-open:inline">
-                              Tutup detail
-                            </span>
-                          </summary>
-                          <div className="pt-3 space-y-4">
-                            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] gap-6">
-                              <Section first label="Proyeksi arah 4 jam (sekunder)">
-                                <Stat
-                                  label="Kesimpulan model 4H"
-                                  value={
-                                    macroPrediction.signal === "BULLISH"
-                                      ? "Menguat (Bullish)"
-                                      : macroPrediction.signal === "BEARISH"
-                                      ? "Melemah (Bearish)"
-                                      : "Datar (Netral)"
-                                  }
-                                  tone={signalTone}
-                                  size="xl"
-                                  sub={
-                                    <div className="space-y-1">
-                                      <div>
-                                        Target{" "}
-                                        <strong className="text-ex-text font-medium">
-                                          ${anchoredTargetPrice != null ? anchoredTargetPrice.toFixed(2) : "--"}
-                                        </strong>{" "}
-                                        {predReturnPct != null && (
-                                          <span>
-                                            ({predReturnPct >= 0 ? "+" : ""}
-                                            {predReturnPct.toFixed(2)}%
-                                            {anchoredDeltaUsd != null && anchoredDeltaPips != null
-                                              ? ` · ${anchoredDeltaUsd >= 0 ? "+" : "-"}$${Math.abs(
-                                                  anchoredDeltaUsd
-                                                ).toFixed(2)} / ${anchoredDeltaPips >= 0 ? "+" : ""}${anchoredDeltaPips} pips`
-                                              : ""}
-                                            )
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="text-[11px] text-ex-muted">
-                                        Keyakinan {macroPrediction.confidence_pct ?? "n/a"}%
-                                        {typeof macroPrediction.threshold_pct === "number"
-                                          ? ` · Ambang sinyal ±${macroPrediction.threshold_pct.toFixed(2)}%`
-                                          : ""}
-                                        {predRefPrice != null
-                                          ? ` · Acuan $${predRefPrice.toFixed(2)}`
-                                          : ""}
-                                      </div>
-                                    </div>
-                                  }
-                                />
-                              </Section>
-
-                              <div className="min-w-0">
-                                <Section first label="Faktor penggerak 4H">
-                                  {macroPrediction.macro_drivers?.length > 0 ? (
-                                    <div>
-                                      {macroPrediction.macro_drivers.map(
-                                        (d: any, idx: number) => {
-                                          const impactStr = String(d.impact_on_gold ?? "");
-                                          const driverTone: Tone = impactStr.includes("Bearish")
-                                            ? "red"
-                                            : impactStr.includes("Bullish")
-                                            ? "blue"
-                                            : "text";
-                                          return (
-                                            <DataRow
-                                              key={idx}
-                                              label={d.driver}
-                                              tone={driverTone}
-                                              bold
-                                            >
-                                              {d.value}{" "}
-                                              <span className="text-ex-muted font-normal">
-                                                · {impactStr}
-                                              </span>
-                                            </DataRow>
-                                          );
-                                        }
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <EmptyNote>Data penggerak makro belum tersedia.</EmptyNote>
-                                  )}
-                                </Section>
-                              </div>
-                            </div>
-                            <ModelExplainPanel
-                              significance={significance}
-                              currentSignal={macroPrediction?.signal ?? null}
-                            />
-                          </div>
-                        </details>
-                      ) : (
-                        <EmptyNote>
-                          Prediksi 4H sekunder belum tersedia.
-                        </EmptyNote>
-                      )}
-                    </Section>
                   </DockBody>
                 </>
               )}
@@ -1251,6 +1123,8 @@ export default function MarketTradingTerminal() {
                         label={`Reaksi rilis terakhir · ${
                           latestLog ? formatDateId(latestLog.date) : selectedEventCode.toUpperCase()
                         }`}
+                        subtitle="Mengukur perubahan aktual harga emas tepat 5, 15, dan 60 menit setelah data diumumkan."
+                        hint="Nilai Kejutan (σ / standar deviasi) menunjukkan seberapa jauh angka aktual menyimpang dari ekspektasi atau periode sebelumnya. Semakin besar σ, biasanya makin kencang reaksi harga."
                         aside={
                           eventStudyData?.surprise ? (
                             <Badge tone="yellow">
@@ -1260,7 +1134,7 @@ export default function MarketTradingTerminal() {
                           ) : null
                         }
                       >
-                        <div className="grid grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                           {[
                             { label: "Setelah 5 menit", reaction: reaction5 },
                             { label: "Setelah 15 menit", reaction: reaction15 },
@@ -1368,59 +1242,61 @@ export default function MarketTradingTerminal() {
                     </div>
 
                     <Section label={`Riwayat rilis ${eventStudyData?.eventCode || selectedEventCode.toUpperCase()}`}>
-                      <div className="text-xs tabular-nums">
-                        <div className="grid grid-cols-[1.1fr_0.85fr_0.85fr_1.2fr_1fr_auto] gap-3 text-ex-muted font-medium pb-2 border-b border-ex-border">
-                          <span>Tanggal</span>
-                          <span>Aktual</span>
-                          <span>Sebelumnya</span>
-                          <span>Kejutan</span>
-                          <span className="text-right">Reaksi 15m</span>
-                          <span className="text-right">Status</span>
-                        </div>
-                        {sortedHistoricalLogs.length > 0 ? (
-                          sortedHistoricalLogs.map((log: any, i: number) => {
-                            const isPending = log.actual == null && log.pips == null;
-                            return (
-                              <div
-                                key={i}
-                                className="grid grid-cols-[1.1fr_0.85fr_0.85fr_1.2fr_1fr_auto] gap-3 py-1.5 border-b border-ex-border/40 hover:bg-ex-surface/60 items-center"
-                              >
-                                <span className="text-ex-text">{formatDateId(log.date)}</span>
-                                <span className="text-ex-text font-medium">
-                                  {formatMacroMetric(log.actual, selectedEventCode)}
-                                </span>
-                                <span className="text-ex-muted">
-                                  {formatMacroMetric(log.previous, selectedEventCode)}
-                                </span>
-                                <span className="text-ex-yellow">
-                                  {log.surprise ?? (isPending ? "Menunggu rilis" : "--")}
-                                </span>
-                                <span
-                                  className={`text-right font-medium ${
-                                    log.direction === "bullish"
-                                      ? "text-ex-blue"
-                                      : log.direction === "bearish"
-                                      ? "text-ex-red"
-                                      : "text-ex-muted"
-                                  }`}
+                      <div className="overflow-x-auto dock-scroll -mx-1 px-1">
+                        <div className="min-w-[540px] text-xs tabular-nums">
+                          <div className="grid grid-cols-[1.1fr_0.85fr_0.85fr_1.2fr_1fr_auto] gap-3 text-ex-muted font-medium pb-2 border-b border-ex-border">
+                            <span>Tanggal</span>
+                            <span>Aktual</span>
+                            <span>Sebelumnya</span>
+                            <span>Kejutan</span>
+                            <span className="text-right">Reaksi 15m</span>
+                            <span className="text-right">Status</span>
+                          </div>
+                          {sortedHistoricalLogs.length > 0 ? (
+                            sortedHistoricalLogs.map((log: any, i: number) => {
+                              const isPending = log.actual == null && log.pips == null;
+                              return (
+                                <div
+                                  key={i}
+                                  className="grid grid-cols-[1.1fr_0.85fr_0.85fr_1.2fr_1fr_auto] gap-3 py-1.5 border-b border-ex-border/40 hover:bg-ex-surface/60 items-center"
                                 >
-                                  {log.pips !== null && log.pips !== undefined
-                                    ? `${reactionUsdText(log.pips)} (${log.pips > 0 ? "+" : ""}${log.pips}p)`
-                                    : "--"}
-                                </span>
-                                <span className="text-right">
-                                  {isPending ? (
-                                    <Badge tone="muted">Terjadwal</Badge>
-                                  ) : (
-                                    <Badge tone="blue">Terverifikasi</Badge>
-                                  )}
-                                </span>
-                              </div>
-                            );
-                          })
-                        ) : (
-                          <EmptyNote>Data studi event belum tersedia.</EmptyNote>
-                        )}
+                                  <span className="text-ex-text">{formatDateId(log.date)}</span>
+                                  <span className="text-ex-text font-medium">
+                                    {formatMacroMetric(log.actual, selectedEventCode)}
+                                  </span>
+                                  <span className="text-ex-muted">
+                                    {formatMacroMetric(log.previous, selectedEventCode)}
+                                  </span>
+                                  <span className="text-ex-yellow">
+                                    {log.surprise ?? (isPending ? "Menunggu rilis" : "--")}
+                                  </span>
+                                  <span
+                                    className={`text-right font-medium ${
+                                      log.direction === "bullish"
+                                        ? "text-ex-blue"
+                                        : log.direction === "bearish"
+                                        ? "text-ex-red"
+                                        : "text-ex-muted"
+                                    }`}
+                                  >
+                                    {log.pips !== null && log.pips !== undefined
+                                      ? `${reactionUsdText(log.pips)} (${log.pips > 0 ? "+" : ""}${log.pips}p)`
+                                      : "--"}
+                                  </span>
+                                  <span className="text-right">
+                                    {isPending ? (
+                                      <Badge tone="muted">Terjadwal</Badge>
+                                    ) : (
+                                      <Badge tone="blue">Terverifikasi</Badge>
+                                    )}
+                                  </span>
+                                </div>
+                              );
+                            })
+                          ) : (
+                            <EmptyNote>Data studi event belum tersedia.</EmptyNote>
+                          )}
+                        </div>
                       </div>
                     </Section>
                   </DockBody>
@@ -1461,29 +1337,45 @@ export default function MarketTradingTerminal() {
                   />
                   <DockBody>
                     {visibleCalendarEvents.length > 0 ? (
-                      <div className="text-xs tabular-nums">
-                        <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto_auto_auto_auto] gap-3 text-ex-muted font-medium pb-2 border-b border-ex-border">
+                      <div className="overflow-x-auto dock-scroll -mx-1 px-1">
+                      <div className="min-w-[520px] text-xs tabular-nums">
+                        <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1.15fr)_auto_auto_auto_auto] gap-3 text-ex-muted font-medium pb-2 border-b border-ex-border">
                           <span>Agenda Rilis</span>
-                          <span>Waktu (UTC)</span>
+                          <span className="inline-flex items-center gap-1">
+                            <span>Waktu (WIB / UTC)</span>
+                            <InfoHint
+                              title="Zona Waktu Rilis"
+                              text="Waktu utama ditampilkan dalam WIB (UTC+7) dengan waktu UTC asli di bawahnya agar sinkron dengan jadwal rilis resmi AS."
+                            />
+                          </span>
                           <span className="text-right">Aktual</span>
-                          <span className="text-right hidden md:block">Prediksi Model</span>
+                          <span className="text-right hidden md:inline-flex md:items-center md:justify-end gap-1">
+                            <span>Prediksi Model</span>
+                            <InfoHint
+                              title="Prediksi Model di Kalender"
+                              text="Menampilkan proyeksi Stage 1 (angka makro) disertai estimasi dampak Stage 2 XAU/USD (dalam pips) khusus untuk 4 event utama (FOMC, CPI, PCE, NFP)."
+                              align="right"
+                            />
+                          </span>
                           <span className="text-right hidden sm:block">Sebelumnya</span>
                           <span className="text-right">Status</span>
                         </div>
                         {visibleCalendarEvents.slice(0, 14).map((ev, i) => {
                           const pending = isUpcomingEvent(ev);
+                          const timeFmt = formatWibAndUtcFromEpoch(ev.dateUtc, ev.dateStr, ev.timeUtcStr);
                           const evCodeNorm = String(ev.eventCode || ev.eventName || "").toLowerCase();
                           const matchedFc =
                             pending && eventForecasts?.forecasts
                               ? eventForecasts.forecasts.find((fc) =>
-                                  evCodeNorm.includes(fc.event_code.toLowerCase()) ||
-                                  (fc.event_code === "pce" && evCodeNorm.includes("pce"))
+                                  evCodeNorm === fc.event_code.toLowerCase() ||
+                                  (fc.event_code === "fomc" && evCodeNorm === "fomc") ||
+                                  (fc.event_code === "pce" && evCodeNorm === "pce")
                                 )
                               : null;
                           return (
                             <div
                               key={`${ev.eventName}-${ev.dateUtc}-${i}`}
-                              className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto_auto_auto_auto] gap-3 py-2 border-b border-ex-border/40 hover:bg-ex-surface/60 items-center"
+                              className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1.15fr)_auto_auto_auto_auto] gap-3 py-2 border-b border-ex-border/40 hover:bg-ex-surface/60 items-center"
                             >
                               <div className="flex items-center gap-2 min-w-0">
                                 <span
@@ -1494,13 +1386,12 @@ export default function MarketTradingTerminal() {
                                   {ev.eventName}
                                 </span>
                               </div>
-                              <span className="text-ex-muted whitespace-nowrap">
-                                {formatDateId(ev.dateStr, ev.dateUtc)} ·{" "}
-                                {ev.timeUtcStr ??
-                                  (ev.dateUtc
-                                    ? `${new Date(ev.dateUtc * 1000).toISOString().slice(11, 16)} UTC`
-                                    : "")}
-                              </span>
+                              <div className="text-ex-muted whitespace-nowrap leading-tight">
+                                <div className="text-ex-text/90">{timeFmt.wib}</div>
+                                {timeFmt.utc ? (
+                                  <div className="text-[10px] text-ex-muted/75">{timeFmt.utc}</div>
+                                ) : null}
+                              </div>
                               <span className="text-right text-ex-text font-medium min-w-[68px]">
                                 {ev.actual != null
                                   ? formatMacroMetric(ev.actual, ev.eventCode || ev.eventName)
@@ -1556,6 +1447,7 @@ export default function MarketTradingTerminal() {
                           );
                         })}
                       </div>
+                      </div>
                     ) : (
                       <EmptyNote>Tidak ada jadwal kalender pada filter ini.</EmptyNote>
                     )}
@@ -1601,7 +1493,12 @@ export default function MarketTradingTerminal() {
                   />
                   <DockBody>
                     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)] gap-6">
-                      <Section first label="Posisi institusional CFTC COT">
+                      <Section
+                        first
+                        label="Posisi institusional CFTC COT"
+                        subtitle="Perbandingan posisi kontrak beli (Long) vs jual (Short) pelaku institusional besar di pasar berjangka emas AS."
+                        hint="Net positif berarti institusi lebih banyak memegang kontrak beli (bullish emas). Perubahan mingguan menunjukkan apakah institusi sedang menambah atau melepas posisi emasnya."
+                      >
                         {cotData ? (
                           (() => {
                             const longCount = Number(cotData.nonCommercialLong ?? 0);
@@ -1742,14 +1639,14 @@ export default function MarketTradingTerminal() {
                 </>
               )}
 
-              {/* TAB 6: PANDUAN INDIKATOR */}
+              {/* TAB 6: PANDUAN & GLOSARIUM */}
               {activeBottomTab === "belajar" && (
                 <>
-                  <TabToolbar title="Panduan Indikator Teknikal" />
+                  <TabToolbar title="Panduan & Glosarium (Prediksi, Makro & Indikator)" />
                   <DockBody>
                     <IndicatorLearnPanel active={effectiveIndicators} />
                     <Footnote>
-                      Materi edukatif ini membantu memahami indikator pada grafik dan bukan merupakan saran transaksi.
+                      Panduan ini menjelaskan cara membaca parameter prediksi (Stage 1 &amp; Stage 2), variabel ekonomi makro AS, metrik validasi model, serta indikator teknikal pada grafik sebagai bahan riset dan edukasi.
                     </Footnote>
                   </DockBody>
                 </>
@@ -1762,19 +1659,19 @@ export default function MarketTradingTerminal() {
         {agentOpen && (
           <div
             onClick={() => setAgentOpen(false)}
-            className="fixed inset-0 top-12 bg-black/45 z-30 md:hidden"
+            className="absolute inset-0 bg-black/45 z-30 md:hidden"
           />
         )}
 
         <aside
-          className={`fixed md:static top-12 bottom-0 right-0 z-40 shrink-0 bg-ex-surface border-l border-ex-border overflow-hidden transition-[width,transform,opacity] duration-200 ease-out select-text ${
+          className={`absolute md:static inset-y-0 right-0 z-40 shrink-0 bg-ex-surface border-l border-ex-border overflow-hidden transition-[width,transform,opacity] duration-200 ease-out select-text ${
             agentOpen
-              ? "w-full sm:w-[420px] xl:w-[450px] translate-x-0 opacity-100"
-              : "w-full sm:w-[420px] md:w-0 translate-x-full md:translate-x-0 opacity-0 pointer-events-none border-l-0"
+              ? "w-full sm:w-[380px] lg:w-[410px] xl:w-[440px] translate-x-0 opacity-100"
+              : "w-full sm:w-[380px] md:w-0 translate-x-full md:translate-x-0 opacity-0 pointer-events-none border-l-0"
           }`}
           aria-hidden={!agentOpen}
         >
-          <div className="w-full sm:w-[420px] xl:w-[450px] h-full flex flex-col">
+          <div className="w-full sm:w-[380px] lg:w-[410px] xl:w-[440px] h-full flex flex-col">
             <AgentPanel
               onClose={() => {
                 setAgentOpen(false);

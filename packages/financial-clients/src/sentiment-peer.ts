@@ -493,13 +493,11 @@ export async function runSentimentSyncAndWait(
     log.warn(`[Worker] ${syncError} — lanjut tanpa menunggu.`);
   }
 
-  const pred = await peer.getPrediction({ timeoutMs: 10_000 });
-  if (pred) {
-    log.log(
-      `[Worker] AI Model 4H Forecast: ${String(pred.signal)} (${String(pred.sentiment_label)}) | Target: $${String(pred.predicted_target_price)} (${String(pred.predicted_pips_delta)})`
-    );
+  const ef = await peer.getEventForecasts({ timeoutMs: 10_000 });
+  if (ef && ef.status === "ok") {
+    log.log(`[Worker] Pre-Event Forecaster siap (${Array.isArray(ef.forecasts) ? ef.forecasts.length : 0} event).`);
   } else {
-    log.warn("[Worker] GET /prediction gagal atau prediksi belum tersedia.");
+    log.warn("[Worker] GET /events/forecasts gagal atau proyeksi event belum tersedia.");
   }
 
   return syncError ? { status: "FAILED", error: syncError } : { status: "SUCCESS" };

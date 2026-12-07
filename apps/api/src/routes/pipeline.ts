@@ -3,6 +3,7 @@
  * Menggunakan SentimentPeerPort agar bisa di-inject adapter in-memory saat tes.
  */
 import type { FastifyPluginAsync } from "fastify";
+import { queryPipelineRunsFromDb } from "@repo/database";
 import { createHttpSentimentPeer, type SentimentPeerPort } from "@repo/financial-clients";
 
 const pipelineRoutes: FastifyPluginAsync<{ sentimentPeer?: SentimentPeerPort }> = async (
@@ -10,6 +11,22 @@ const pipelineRoutes: FastifyPluginAsync<{ sentimentPeer?: SentimentPeerPort }> 
   { sentimentPeer: injectedPeer }
 ) => {
   const sentimentPeer = injectedPeer ?? createHttpSentimentPeer();
+
+  fastify.get<{ Querystring: { limit?: string } }>(
+    "/api/v1/pipeline/runs",
+    async (request) => {
+      const rawLimit = request.query?.limit;
+      const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 20;
+      const runs = await queryPipelineRunsFromDb(
+        Number.isFinite(parsedLimit) ? parsedLimit : 20
+      );
+      return {
+        status: "ok",
+        count: runs.length,
+        runs,
+      };
+    }
+  );
 
   fastify.post("/api/v1/pipeline/sync", async (request, reply) => {
     const syncToken = process.env.PIPELINE_SYNC_TOKEN || "";

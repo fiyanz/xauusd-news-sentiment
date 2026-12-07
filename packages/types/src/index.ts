@@ -215,6 +215,8 @@ export interface EventScenarioImpact {
   dl_predicted_pips_p10?: number;
   dl_predicted_pips_p90?: number;
   dl_predicted_range_pips?: number;
+  macro_theory_bias?: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+  macro_theory_pips_p50?: number;
 }
 
 export interface TrainingEpochPoint {
@@ -394,6 +396,11 @@ export interface UpcomingEventForecast {
     beta_pips_per_sigma: number;
     typical_release_range_pips: number;
     volatility_regime?: "TINGGI" | "NORMAL" | "RENDAH" | string;
+    volatility_scope?: string;
+    macro_theory_bias?: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+    macro_theory_pips_p50?: number;
+    direction_alignment?: "ALIGNED" | "DIVERGENT_PRICED_IN" | string;
+    alignment_explanation?: string | null;
     scenarios: EventScenarioImpact[];
     xau_oos_evaluation?: XauOosEvaluation;
   };

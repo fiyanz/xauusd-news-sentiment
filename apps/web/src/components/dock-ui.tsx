@@ -1,10 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { HelpCircle } from "lucide-react";
 
 /**
  * dock-ui.tsx — primitif UI minimalis dan konsisten untuk panel analisis.
- * Mengutamakan keterbacaan sentence-case, angka tabular, dan pemisah tipis.
+ * Mengutamakan keterbacaan sentence-case, angka tabular, pemisah tipis,
+ * serta penjelasan kontekstual via InfoHint agar istilah teknis mudah dipahami.
  */
 
 export type Tone = "blue" | "red" | "yellow" | "muted" | "text";
@@ -73,7 +75,7 @@ export function TabToolbar({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="min-h-10 shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-5 py-2 border-b border-ex-border bg-ex-surface/60">
+    <div className="min-h-10 shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 sm:px-5 py-2 border-b border-ex-border bg-ex-surface/60">
       <div className="flex flex-wrap items-center gap-3 min-w-0">
         <span className="text-xs font-semibold text-ex-text whitespace-nowrap">
           {title}
@@ -95,18 +97,84 @@ export function DockBody({
   children: React.ReactNode;
   className?: string;
 }) {
-  return <div className={`p-5 ${className}`}>{children}</div>;
+  return <div className={`p-3 sm:p-5 ${className}`}>{children}</div>;
 }
 
-/** Seksi dengan pemisah garis tipis, tanpa kotak kartu bertumpuk. */
+/** Ikon `?` interaktif (hover / klik) untuk menjelaskan arti istilah atau cara baca angka. */
+export function InfoHint({
+  title,
+  text,
+  align = "left",
+}: {
+  title?: string;
+  text: string;
+  align?: "left" | "right";
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <span ref={wrapRef} className="relative inline-flex items-center align-middle">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        title={text}
+        aria-label={title ? `Penjelasan ${title}` : "Penjelasan metrik"}
+        aria-expanded={open}
+        className="inline-flex items-center justify-center text-ex-muted/80 hover:text-ex-blue focus:outline-none focus:text-ex-blue transition-colors rounded-full"
+      >
+        <HelpCircle className="w-3.5 h-3.5" />
+      </button>
+      {open && (
+        <span
+          role="dialog"
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute top-full mt-1.5 z-50 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-md border border-ex-border bg-[#0F141C] p-2.5 text-[11px] font-normal leading-relaxed text-ex-text shadow-2xl shadow-black/80 whitespace-normal ${
+            align === "right" ? "right-0" : "left-0"
+          }`}
+        >
+          {title ? <span className="block font-semibold text-ex-blue mb-0.5">{title}</span> : null}
+          <span className="block text-ex-muted">{text}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Seksi dengan pemisah garis tipis, subtitle opsional, tanpa kotak kartu bertumpuk. */
 export function Section({
   label,
+  subtitle,
+  hint,
   aside,
   first = false,
   children,
   className = "",
 }: {
   label?: string;
+  subtitle?: React.ReactNode;
+  hint?: string;
   aside?: React.ReactNode;
   first?: boolean;
   children: React.ReactNode;
@@ -117,9 +185,17 @@ export function Section({
       className={`${first ? "" : "border-t border-ex-border mt-4 pt-4"} ${className}`}
     >
       {label ? (
-        <div className="flex items-center justify-between gap-2 mb-2.5">
-          <h3 className="text-xs font-semibold text-ex-text">{label}</h3>
-          {aside ? <div className="flex items-center gap-2">{aside}</div> : null}
+        <div className="mb-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-ex-text inline-flex items-center gap-1.5">
+              <span>{label}</span>
+              {hint ? <InfoHint title={label} text={hint} /> : null}
+            </h3>
+            {aside ? <div className="flex items-center gap-2">{aside}</div> : null}
+          </div>
+          {subtitle ? (
+            <p className="text-[11px] text-ex-muted leading-snug mt-0.5">{subtitle}</p>
+          ) : null}
         </div>
       ) : null}
       {children}

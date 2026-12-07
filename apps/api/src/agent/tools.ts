@@ -219,33 +219,9 @@ export function createAgentTools(): AgentToolSpec[] {
     }),
 
     defineTool({
-      name: "get_ml_prediction_and_significance",
-      description:
-        "Membaca prediksi return 4H terbaru dari model LightGBM sentiment service beserta metrik signifikansi statistik.",
-      category: "market",
-      mode: "read_only",
-      parameters: z.object({}),
-      execute: async (_args, ctx) => {
-        const [prediction, significance] = await Promise.all([
-          fetchJsonSafe<Record<string, unknown>>(`${ctx.sentimentServiceUrl}/prediction`),
-          fetchJsonSafe<Record<string, unknown>>(`${ctx.sentimentServiceUrl}/significance`),
-        ]);
-        if (!prediction) {
-          return {
-            status: "unavailable",
-            reason: "Sentiment service (port 8000) tidak merespons.",
-            prediction: null,
-            significance,
-          };
-        }
-        return { status: "ok", prediction, significance };
-      },
-    }),
-
-    defineTool({
       name: "get_ev_decision",
       description:
-        "Menjalankan Expected Value (EV) Quantitative Decision Engine lintas 5 pilar (ML 4H, Teknikal H1/15m, Kalender Makro, News Sentiment, CFTC COT) dan menghitung Entry, SL, TP, R:R, dan EV.",
+        "Menjalankan Expected Value (EV) Quantitative Decision Engine lintas 5 pilar (Prediksi Event Makro AI, Teknikal H1/15m, Kalender Makro, Sentimen Berita, CFTC COT) dan menghitung Entry, SL, TP, R:R, dan EV.",
       category: "decision",
       mode: "read_only",
       parameters: z.object({

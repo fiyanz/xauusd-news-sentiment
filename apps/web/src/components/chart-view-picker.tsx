@@ -23,11 +23,6 @@ const VIEW_OPTIONS: Array<{
     desc: "Tampilkan pin CPI, NFP, FOMC, dan PCE di bawah candle",
   },
   {
-    key: "showTargetLine",
-    label: "Garis Target Proyeksi 4H",
-    desc: "Garis putus-putus estimasi harga 4 jam dari model",
-  },
-  {
     key: "showRsi",
     label: "Sub-Chart RSI 14",
     desc: "Panel momentum 0–100 di bawah grafik candle",

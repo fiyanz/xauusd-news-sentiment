@@ -9,6 +9,7 @@ import {
   DockBody,
   EmptyNote,
   Footnote,
+  InfoHint,
   Section,
   Stat,
   TabToolbar,
@@ -105,14 +106,16 @@ function signalLabelId(signal?: string): string {
   return "Datar (Netral)";
 }
 
-function formatUtcShort(iso: string | null): string {
+function formatWibShort(iso: string | null): string {
   if (!iso) return "--";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  const mon = BULAN_ID[d.getUTCMonth()] ?? "";
-  const hhmm = d.toISOString().slice(11, 16);
-  return `${day} ${mon} · ${hhmm} UTC`;
+  const wib = new Date(d.getTime() + 7 * 3600_000);
+  const day = String(wib.getUTCDate()).padStart(2, "0");
+  const mon = BULAN_ID[wib.getUTCMonth()] ?? "";
+  const hhmmWib = wib.toISOString().slice(11, 16);
+  const hhmmUtc = d.toISOString().slice(11, 16);
+  return `${day} ${mon} · ${hhmmWib} WIB (${hhmmUtc} UTC)`;
 }
 
 function isRedundantSummary(title: string, summary: string | null): boolean {
@@ -229,7 +232,7 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
     }));
     submitPredict(
       { articles: batch },
-      `Ringkasan otomatis ${batch.length} berita terbaru · ${formatUtcShort(top.timePublishedUtc)}`
+      `Ringkasan otomatis ${batch.length} berita terbaru · ${formatWibShort(top.timePublishedUtc)}`
     );
   }, [articles, submitPredict]);
 
@@ -243,7 +246,7 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
   return (
     <>
       <TabToolbar
-        title="Berita & Dampak Model"
+        title="Berita & Analisis Sentimen"
         meta={
           <div className="flex flex-wrap items-center gap-1">
             {TOPICS.map((t) => (
@@ -274,11 +277,8 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
           <Section
             first
             label={`Feed berita terbaru (${articles.length})`}
-            aside={
-              <span className="text-[11px] text-ex-muted">
-                Skor badge memakai leksikon VADER teks berita
-              </span>
-            }
+            subtitle="Daftar artikel pasar emas & makro terbaru dengan label sentimen otomatis."
+            hint="Setiap artikel diberi skor VADER (-1 negatif s.d. +1 positif) dan dikelompokkan ke topik makro terkait (Emas, Bank Sentral, Inflasi, Dolar AS)."
           >
             {feedStatus === "loading" ? (
               <EmptyNote>Memuat berita terbaru...</EmptyNote>
@@ -301,7 +301,7 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-ex-muted tabular-nums">
-                          <span>{formatUtcShort(art.timePublishedUtc)}</span>
+                          <span>{formatWibShort(art.timePublishedUtc)}</span>
                           {art.publisher && (
                             <span className="truncate max-w-[140px] text-ex-text/80">
                               {art.publisher}
@@ -358,7 +358,7 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
                             setSummaryInput(nextSummary);
                             runPredict(art.title, nextSummary);
                           }}
-                          title="Hitung dampak artikel ini terhadap proyeksi 4 jam"
+                          title="Analisis sentimen & topik makro artikel ini"
                         >
                           Uji
                         </ActionButton>
@@ -370,10 +370,12 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
             )}
           </Section>
 
-          {/* Kanan: Hasil Prediksi & Simulator */}
+          {/* Kanan: Analisis Sentimen & Topik Berita */}
           <Section
             first
-            label="Uji dampak & proyeksi berita"
+            label="Analisis Sentimen & Topik Berita"
+            subtitle="Evaluasi nada berita (positif, negatif, atau netral) serta topik makro yang terpengaruh."
+            hint="Analisis sentimen membaca kata kunci & konteks headline untuk mengukur sentimen pasar, bukan menentukan target harga jangka pendek."
             className="lg:border-t-0 lg:mt-0 lg:pt-0 lg:border-l lg:border-ex-border lg:pl-6"
           >
             <div className="space-y-2.5">
@@ -398,10 +400,10 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
                   onClick={() => runPredict(titleInput, summaryInput)}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>{predicting ? "Menghitung..." : "Hitung dampak 4H"}</span>
+                  <span>{predicting ? "Menganalisis..." : "Analisis Sentimen"}</span>
                 </ActionButton>
                 <span className="text-[11px] text-ex-muted">
-                  {livePrice != null ? `Acuan live $${livePrice.toFixed(2)}` : "Menggunakan model aktif"}
+                  {livePrice != null ? `Spot: $${livePrice.toFixed(2)} · ` : ""}VADER &amp; topik makro
                 </span>
               </div>
             </div>
@@ -413,75 +415,59 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
                 )}
                 {predResult.status === "success" ? (
                   <div className="space-y-3">
-                    <Stat
-                      label={`Proyeksi 4 jam (${predResult.model_champion ?? "LightGBM"})`}
-                      value={signalLabelId(predResult.signal)}
-                      tone={signalTone(predResult.signal)}
-                      size="xl"
-                      sub={
-                        <>
-                          {predResult.predicted_return_pct != null && (
-                            <>
-                              Estimasi{" "}
-                              <strong className="text-ex-text font-medium">
-                                {predResult.predicted_return_pct >= 0 ? "+" : ""}
-                                {predResult.predicted_return_pct.toFixed(2)}%
-                              </strong>{" "}
-                              ·{" "}
-                            </>
-                          )}
-                          Target{" "}
-                          <strong className="text-ex-text font-medium">
-                            ${predResult.predicted_target_price ?? "--"}
-                          </strong>{" "}
-                          ({predResult.predicted_pips_delta ?? "--"}) · Keyakinan{" "}
-                          {predResult.confidence_pct ?? "n/a"}%
-                        </>
-                      }
-                    />
+                    {(() => {
+                      const sc = predResult.mean_sentiment_score ?? 0;
+                      const sentSignal =
+                        sc >= 0.05 ? "BULLISH" : sc <= -0.05 ? "BEARISH" : "NEUTRAL";
+                      const sentHeadline =
+                        sc >= 0.05
+                          ? "Sentimen Positif (Mendukung Emas)"
+                          : sc <= -0.05
+                          ? "Sentimen Negatif (Menekan Emas)"
+                          : "Sentimen Netral";
+                      return (
+                        <Stat
+                          label="Hasil Analisis Sentimen Berita"
+                          value={sentHeadline}
+                          tone={signalTone(sentSignal)}
+                          size="xl"
+                          sub={`Nada teks berbasis leksikon VADER & deteksi topik makro (${predResult.confidence_pct != null ? `kekuatan sinyal ${predResult.confidence_pct}%` : "analisis teks"}).`}
+                        />
+                      );
+                    })()}
                     <div>
-                      <DataRow label="Sentimen rata-rata (VADER)">
+                      <DataRow
+                        label={
+                          <span className="inline-flex items-center gap-1">
+                            <span>Skor sentimen rata-rata (VADER)</span>
+                            <InfoHint
+                              title="Skor Sentimen VADER"
+                              text="Rentang -1,00 (sangat negatif) hingga +1,00 (sangat positif). Nilai di atas +0,05 condong mendukung emas, di bawah -0,05 menekan emas."
+                            />
+                          </span>
+                        }
+                      >
                         {predResult.mean_sentiment_score != null
                           ? `${predResult.mean_sentiment_score >= 0 ? "+" : ""}${predResult.mean_sentiment_score.toFixed(3)}`
                           : "n/a"}
                       </DataRow>
-                      <DataRow
-                        label="Tambahan dampak teks berita"
-                        tone={
-                          (predResult.news_delta_return_pct ?? 0) > 0
-                            ? "blue"
-                            : (predResult.news_delta_return_pct ?? 0) < 0
-                            ? "red"
-                            : "muted"
-                        }
-                        bold
-                      >
-                        {predResult.news_delta_return_pct != null
-                          ? `${predResult.news_delta_return_pct >= 0 ? "+" : ""}${predResult.news_delta_return_pct.toFixed(3)}%`
-                          : "n/a"}
-                      </DataRow>
-                      <DataRow label="Baseline makro (tanpa teks)">
-                        {predResult.baseline_return_pct != null
-                          ? `${predResult.baseline_return_pct >= 0 ? "+" : ""}${predResult.baseline_return_pct.toFixed(3)}%`
-                          : "n/a"}
-                      </DataRow>
-                      <DataRow label="Topik terdeteksi">
+                      <DataRow label="Topik makro terdeteksi">
                         {predResult.matched_topics && predResult.matched_topics.length > 0
                           ? predResult.matched_topics
                               .map((t) => TOPIC_LABELS[t] ?? t)
                               .join(", ")
                           : "Umum"}
                       </DataRow>
+                      <DataRow label="Klasifikasi berita vs arah pasar">
+                        {predResult.sentiment_label ?? signalLabelId(predResult.signal)}
+                      </DataRow>
                     </div>
                     <Footnote>
-                      {predResult.sentiment_adds_value === false
-                        ? "Catatan evaluasi: secara statistik tambahan teks berita belum melampaui baseline makro. "
-                        : ""}
-                      Untuk riset dan edukasi pasar (FR-10), bukan saran transaksi.
+                      Sentimen berita berfungsi sebagai konteks tambahan di luar rilis data makro utama dan bukan saran transaksi otomatis.
                     </Footnote>
                   </div>
                 ) : (
-                  <EmptyNote>{predResult.reason ?? "Prediksi tidak tersedia."}</EmptyNote>
+                  <EmptyNote>{predResult.reason ?? "Analisis sentimen belum tersedia."}</EmptyNote>
                 )}
               </div>
             )}

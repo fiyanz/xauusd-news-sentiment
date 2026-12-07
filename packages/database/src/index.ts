@@ -51,4 +51,5 @@ export const client = postgres(connectionString, {
 export const db = drizzle(client, { schema });
 export * from "./schema.js";
 export * from "./candle-adapter.js";
+export * from "./pipeline-adapter.js";
 export { sql, and, desc, eq, lte, like, gt, gte, ilike, or } from "drizzle-orm";

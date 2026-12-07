@@ -33,20 +33,31 @@ describe("evaluateExpectedValueDecision", () => {
       candles1h: c1h,
       candles15m: c15m,
       livePrice: lastClose,
-      mlPrediction: {
-        status: "ok",
-        predicted_return_pct: 0.42,
-        threshold_pct: 0.19,
-        hit_ratio_sig: 0.56,
-        sentiment_adds_value: true,
-      },
       newsSummary: { avgSentimentScore: 0.35, articleCount: 5, relevantCount: 4 },
-      calendarSummary: { hoursToNextHighImpact: 12, eventStudyMeanPips: 35, eventStudyConsistencyPct: 75 },
+      calendarSummary: {
+        hoursToNextHighImpact: 12,
+        eventStudyMeanPips: 35,
+        eventStudyConsistencyPct: 75,
+        upcomingForecast: {
+          eventCode: "cpi",
+          eventName: "CPI m/m & y/y",
+          releaseTimestampUtc: "2026-12-10T13:30:00Z",
+          expectedXauBias: "BULLISH",
+          expectedMedianPips: 40,
+          predictedRangePips: 120,
+          probDirectionPct: 68,
+          edgeStatus: "strong",
+          directionAlignment: "ALIGNED",
+          predictedSummary: "0.28% vs prev 0.35%",
+        },
+      },
       cotReport: { nonCommercialLong: 210000, nonCommercialShort: 45000, netPosition: 165000, changeNet: 12000 },
     });
 
     expect(report.status).toBe("ok");
     expect(report.bias).toBe("BULLISH");
+    expect(report.components.some((c) => c.name === "ml_4h")).toBe(false);
+    expect(report.components.some((c) => c.name === "event_forecast_dl")).toBe(true);
     expect(report.entryPrice).toBeCloseTo(lastClose, 2);
     expect(report.stopLoss).not.toBeNull();
     expect(report.takeProfit).not.toBeNull();
@@ -94,13 +105,24 @@ describe("evaluateExpectedValueDecision", () => {
       candles1h: c1h,
       candles15m: c15m,
       livePrice: lastClose,
-      mlPrediction: {
-        status: "ok",
-        predicted_return_pct: -0.45,
-        threshold_pct: 0.19,
-        hit_ratio_sig: 0.55,
-      },
       newsSummary: { avgSentimentScore: -0.4, articleCount: 4, relevantCount: 4 },
+      calendarSummary: {
+        hoursToNextHighImpact: 12,
+        eventStudyMeanPips: -28,
+        eventStudyConsistencyPct: 72,
+        upcomingForecast: {
+          eventCode: "nfp",
+          eventName: "Non-Farm Payrolls",
+          releaseTimestampUtc: "2027-01-08T13:30:00Z",
+          expectedXauBias: "BEARISH",
+          expectedMedianPips: -42,
+          predictedRangePips: 140,
+          probDirectionPct: 65,
+          edgeStatus: "strong",
+          directionAlignment: "ALIGNED",
+          predictedSummary: "215K vs prev 160K",
+        },
+      },
       cotReport: { nonCommercialLong: 60000, nonCommercialShort: 160000, netPosition: -100000, changeNet: -15000 },
     });
 
@@ -110,7 +132,7 @@ describe("evaluateExpectedValueDecision", () => {
     expect(report.takeProfit!).toBeLessThan(report.entryPrice!);
   });
 
-  it("memasukkan upcomingForecast proaktif ke pilar macro_event dan mendamp edge lemah", () => {
+  it("memasukkan upcomingForecast ke pilar event_forecast_dl dan memoderasi edge lemah serta divergen priced-in", () => {
     const c1h = makeTrendCandles(30, 3600, 1.0, "1h");
     const c15m = makeTrendCandles(30, 3620, 0.3, "15m");
 
@@ -128,7 +150,28 @@ describe("evaluateExpectedValueDecision", () => {
           expectedMedianPips: 32,
           probDirectionPct: 68,
           edgeStatus: "strong",
+          directionAlignment: "ALIGNED",
           predictedSummary: "0.09% vs prev 0.35%",
+        },
+      },
+    });
+
+    const divergentReport = evaluateExpectedValueDecision({
+      candles1h: c1h,
+      candles15m: c15m,
+      calendarSummary: {
+        hoursToNextHighImpact: 48,
+        nextEventCode: "FOMC",
+        upcomingForecast: {
+          eventCode: "fomc",
+          eventName: "FOMC Rate Decision",
+          releaseTimestampUtc: "2026-12-10T19:00:00Z",
+          expectedXauBias: "BULLISH",
+          expectedMedianPips: 32,
+          probDirectionPct: 48,
+          edgeStatus: "strong",
+          directionAlignment: "DIVERGENT_PRICED_IN",
+          predictedSummary: "HIKE (P50=+10.2 bps)",
         },
       },
     });
@@ -147,15 +190,19 @@ describe("evaluateExpectedValueDecision", () => {
           expectedMedianPips: 32,
           probDirectionPct: 68,
           edgeStatus: "baseline_only",
+          directionAlignment: "ALIGNED",
           predictedSummary: "0.09% vs prev 0.35%",
         },
       },
     });
 
-    const strongMacro = strongReport.components.find((c) => c.name === "macro_event")!;
-    const weakMacro = weakReport.components.find((c) => c.name === "macro_event")!;
-    expect(strongMacro.available).toBe(true);
-    expect(strongMacro.summary).toContain("Proyeksi CPI");
-    expect(strongMacro.score).toBeGreaterThan(weakMacro.score);
+    const strongDl = strongReport.components.find((c) => c.name === "event_forecast_dl")!;
+    const divDl = divergentReport.components.find((c) => c.name === "event_forecast_dl")!;
+    const weakDl = weakReport.components.find((c) => c.name === "event_forecast_dl")!;
+    expect(strongDl.available).toBe(true);
+    expect(strongDl.summary).toContain("Proyeksi CPI");
+    expect(strongDl.score).toBeGreaterThan(divDl.score);
+    expect(divDl.summary).toContain("divergen priced-in");
+    expect(strongDl.score).toBeGreaterThan(weakDl.score);
   });
 });

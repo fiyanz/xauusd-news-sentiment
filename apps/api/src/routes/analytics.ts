@@ -5,6 +5,10 @@
  */
 import type { FastifyPluginAsync } from "fastify";
 import {
+  queryEventForecastHistoryFromDb,
+  queryLatestEventForecastsFromDb,
+} from "@repo/database";
+import {
   createHttpSentimentPeer,
   type FinancialClient,
   type SentimentPeerPort,
@@ -116,12 +120,43 @@ const analyticsRoutes: FastifyPluginAsync<{
       };
     }
 
+    try {
+      const dbPayload = await queryLatestEventForecastsFromDb();
+      if (dbPayload) {
+        return {
+          ...dbPayload,
+          status: "ok",
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+    } catch {
+      // Lanjut kembalikan status unavailable jika DB juga gagal.
+    }
+
     return {
       status: "unavailable",
       reason: "Proyeksi event makro mendatang belum tersedia dari sentiment service.",
       forecasts: [],
       next_primary_event: null,
       scoreboard: null,
+      disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+    };
+  });
+
+  fastify.get<{
+    Querystring: { event_code?: string; release_date?: string; limit?: string };
+  }>("/api/v1/analytics/event-forecasts/history", async (request) => {
+    const q = request.query ?? {};
+    const parsedLimit = q.limit ? Number.parseInt(q.limit, 10) : 50;
+    const records = await queryEventForecastHistoryFromDb({
+      eventCode: q.event_code,
+      releaseDate: q.release_date,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : 50,
+    });
+    return {
+      status: "ok",
+      count: records.length,
+      records,
       disclaimer: COMPLIANCE_DISCLAIMER_FR10,
     };
   });

@@ -158,14 +158,12 @@ export const INDICATORS_STORAGE_KEY = "xau_indicators_v2";
 
 export interface ChartViewSettings {
   showMacroMarkers: boolean;
-  showTargetLine: boolean;
   showVolume: boolean;
   showRsi: boolean;
 }
 
 export const DEFAULT_CHART_VIEW: ChartViewSettings = {
   showMacroMarkers: true,
-  showTargetLine: true,
   showVolume: false,
   showRsi: false,
 };

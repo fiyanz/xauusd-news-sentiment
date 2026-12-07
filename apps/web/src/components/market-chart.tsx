@@ -60,31 +60,6 @@ interface CandleItem {
  */
 type ChartDataSource = "deriv-cfd" | "csv-historical" | "simulated" | "unknown";
 
-interface PredictionSnapshot {
-  status: string;
-  signal: string | null;
-  confidence_pct: number | null;
-  predicted_return_pct: number | null;
-  predicted_target_price: number | null;
-  predicted_pips_delta: string | null;
-  sentiment_label: string | null;
-  bucket_time_utc: string | null;
-  timestamp_utc: string | null;
-}
-
-function signalTone(signal: string | null): "bullish" | "bearish" | "neutral" {
-  const value = (signal ?? "").toUpperCase();
-  if (value.includes("BULL") || value.includes("BUY") || value.includes("NAIK")) return "bullish";
-  if (value.includes("BEAR") || value.includes("SELL") || value.includes("TURUN")) return "bearish";
-  return "neutral";
-}
-
-const SIGNAL_COLOR: Record<"bullish" | "bearish" | "neutral", string> = {
-  bullish: "#3B82F6",
-  bearish: "#E5484D",
-  neutral: "#E5A93B",
-};
-
 function sourceLabel(source: ChartDataSource): string {
   switch (source) {
     case "deriv-cfd":
@@ -154,7 +129,6 @@ export function MarketChart({
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
-  const targetLineRef = useRef<ISeriesApi<"Line"> | null>(null);
   // v5: marker series bukan method series — plugin terpisah, di-update setMarkers().
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
@@ -231,7 +205,6 @@ export function MarketChart({
   );
   const useExternalStreamRef = useRef(useExternalStream);
   useExternalStreamRef.current = useExternalStream;
-  const predictionRef = useRef<PredictionSnapshot | null>(null);
   const calendarEventsRef = useRef<CalendarMarkerEvent[]>([]);
   const [markerCount, setMarkerCount] = useState(0);
 
@@ -357,20 +330,6 @@ export function MarketChart({
     chart.priceScale("right").applyOptions({
       scaleMargins: VIEWPORT_CONFIG.priceScaleMarginsNoVolume,
     });
-
-    // Garis target prediksi (horizontal); di-update saat prediksi/candle berubah.
-    // autoscaleInfoProvider null: garis target TIDAK ikut menarik skala harga,
-    // supaya candle tidak gepeng saat target jauh dari harga berjalan.
-    const targetLine = chart.addSeries(LineSeries, {
-      color: SIGNAL_COLOR.neutral,
-      lineStyle: LineStyle.Dashed,
-      lineWidth: 1,
-      priceLineVisible: false,
-      lastValueVisible: false,
-      crosshairMarkerVisible: false,
-      autoscaleInfoProvider: () => null,
-    });
-    targetLineRef.current = targetLine;
 
     // Marker event ekonomi (CPI/NFP/FOMC) di atas candle.
     const markersPlugin = createSeriesMarkers(candleSeries, []);
@@ -658,7 +617,6 @@ export function MarketChart({
         }
 
         candleSeriesRef.current.update(targetCandle);
-        applyTargetLine(predictionRef.current);
         applyIndicators();
         volumeSeriesRef.current?.update({
           time: targetCandle.time,
@@ -795,42 +753,6 @@ export function MarketChart({
     setIsLoading(true);
     timeframeRef.current = timeframe;
 
-    const loadPrediction = async () => {
-      try {
-        let res = await fetch("/api/market/macro-sentiment", {
-          cache: "no-store",
-          signal: AbortSignal.timeout(8000),
-        }).catch(() => null);
-
-        if (!res || !res.ok) {
-          res = await fetch("/api/v1/analytics/macro-sentiment/latest", {
-            cache: "no-store",
-            signal: AbortSignal.timeout(8000),
-          }).catch(() => null);
-        }
-
-        if (res && res.ok) {
-          const json = await res.json();
-          const snapshot: PredictionSnapshot = {
-            status: json.status ?? "unavailable",
-            signal: json.signal ?? null,
-            confidence_pct: json.confidence_pct ?? null,
-            predicted_return_pct:
-              typeof json.predicted_return_pct === "number" ? json.predicted_return_pct : null,
-            predicted_target_price: json.predicted_target_price ?? null,
-            predicted_pips_delta: json.predicted_pips_delta ?? null,
-            sentiment_label: json.sentiment_label ?? null,
-            bucket_time_utc: json.bucket_time_utc ?? null,
-            timestamp_utc: json.timestamp_utc ?? null,
-          };
-          predictionRef.current = snapshot;
-          applyTargetLine(snapshot);
-        }
-      } catch {
-        // Prediksi opsional: chart tetap jalan tanpa garis target.
-      }
-    };
-
     const resyncTail = async () => {
       if (
         isCancelled ||
@@ -883,7 +805,6 @@ export function MarketChart({
         candleSeriesRef.current.setData(merged);
         syncVolumePane(merged);
         applyIndicators();
-        applyTargetLine(predictionRef.current);
         applyMarkers(merged);
         if (prevRange) {
           chartRef.current?.timeScale().setVisibleLogicalRange({
@@ -976,7 +897,6 @@ export function MarketChart({
           volumeSeriesRef.current.setData(volumeData);
           syncVolumePane(candles);
           applyIndicators();
-          applyTargetLine(predictionRef.current);
 
           // Penanda rilis berita ekonomi berdampak tinggi (CPI, NFP, FOMC, PCE) di bawah candle
           try {
@@ -1042,7 +962,6 @@ export function MarketChart({
         }
 
         lastPriceRef.current = candles[candles.length - 1]?.close ?? lastPriceRef.current;
-        loadPrediction();
       } catch {
         // Handle error gracefully
       } finally {
@@ -1059,15 +978,8 @@ export function MarketChart({
 
     loadInitialWindow();
 
-    // Poll berkala agar prediksi 4H otomatis (NewsWatcher) langsung memperbarui
-    // garis target dan badge sinyal di chart tanpa perlu reload halaman.
-    const pollTimer = setInterval(() => {
-      if (!isCancelled) loadPrediction();
-    }, 60_000);
-
     return () => {
       isCancelled = true;
-      clearInterval(pollTimer);
       isReadyRef.current = false;
       userHasInteractedRef.current = false;
     };
@@ -1201,43 +1113,8 @@ export function MarketChart({
     applyIndicators();
     syncVolumePane(currentCandlesRef.current);
     applyMarkers(currentCandlesRef.current);
-    applyTargetLine(predictionRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [indicators, viewSettings]);
-
-  // Garis target prediksi: horizontal di harga target, membentang di atas
-  // rentang candle yang tampil. Bila model memiliki predicted_return_pct,
-  // jangkarkan ke close candle terakhir agar selaras dengan harga chart (Deriv Spot).
-  const applyTargetLine = (pred: PredictionSnapshot | null) => {
-    const series = targetLineRef.current;
-    if (!series) return;
-
-    const bars = currentCandlesRef.current;
-    if (!viewSettingsRef.current.showTargetLine || !pred || bars.length === 0) {
-      series.setData([]);
-      return;
-    }
-
-    const lastClose = bars[bars.length - 1]!.close;
-    const price =
-      typeof pred.predicted_return_pct === "number" && Number.isFinite(lastClose)
-        ? Number((lastClose * (1 + pred.predicted_return_pct / 100)).toFixed(2))
-        : pred.predicted_target_price;
-
-    if (!price || !Number.isFinite(price)) {
-      series.setData([]);
-      return;
-    }
-
-    const from = bars[0]!.time as number;
-    const to =
-      (bars[bars.length - 1]!.time as number) + getTimeframeSeconds(timeframeRef.current);
-    series.applyOptions({ color: SIGNAL_COLOR[signalTone(pred.signal ?? null)] });
-    series.setData([
-      { time: from as Time, value: price },
-      { time: to as Time, value: price },
-    ]);
-  };
 
   const srcText = sourceLabel(dataSource);
 

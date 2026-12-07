@@ -34,6 +34,8 @@ export interface DecisionUpcomingForecastInput {
   probDirectionPct: number | null;
   probBullishPct?: number | null;
   volatilityRegime?: string | null;
+  directionAlignment?: string | null;
+  macroTheoryBias?: string | null;
   edgeStatus: "strong" | "moderate" | "weak" | "baseline_only" | string;
   predictedSummary: string;
 }
@@ -123,30 +125,45 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
   const atr14 = Number(atr14Raw.toFixed(2));
   const components: DecisionSignalComponent[] = [];
 
-  // 1. Model ML 4H (LightGBM / predict-news)
-  const ml = input.mlPrediction;
-  const mlAvailable =
-    Boolean(ml) &&
-    ml?.status !== "unavailable" &&
-    typeof ml?.predicted_return_pct === "number" &&
-    Number.isFinite(ml.predicted_return_pct);
-  let mlScore = 0;
-  let mlSummary = "Prediksi model ML 4H tidak tersedia.";
-  if (mlAvailable && ml) {
-    const ret = ml.predicted_return_pct!;
-    const thresh = Math.max(Math.abs(ml.threshold_pct ?? 0.2), 0.12);
-    const raw = clamp(ret / (thresh * 1.5), -1, 1);
-    const damp = ml.sentiment_adds_value === false ? 0.75 : 1.0;
-    mlScore = Number((raw * damp).toFixed(3));
-    mlSummary = `Proyeksi 4H ${ret >= 0 ? "+" : ""}${ret.toFixed(3)}% (ambang ±${thresh.toFixed(2)}%)`;
+  // 1. Prediksi Event Makro AI (Stage 1 -> Stage 2 Deep Learning)
+  const cal = input.calendarSummary;
+  const upForecast = cal?.upcomingForecast ?? null;
+  const eventDlAvailable = upForecast !== null;
+  let eventDlScore = 0;
+  let eventDlSummary = "Proyeksi Event Makro AI belum tersedia.";
+  if (upForecast) {
+    const pips = upForecast.expectedMedianPips ?? 0;
+    const rangeScale = Math.max((upForecast.predictedRangePips ?? 50) * 0.5, 25);
+    const edgeDamp =
+      upForecast.edgeStatus === "strong"
+        ? 1.0
+        : upForecast.edgeStatus === "moderate"
+          ? 0.85
+          : upForecast.edgeStatus === "weak"
+            ? 0.55
+            : 0.3;
+    const isDivergent = upForecast.directionAlignment === "DIVERGENT_PRICED_IN";
+    const divDamp = isDivergent ? 0.65 : 1.0;
+    const rawLinear = clamp(pips / rangeScale, -0.9, 0.9);
+    eventDlScore = Number((rawLinear * edgeDamp * divDamp).toFixed(3));
+    const bandInfo =
+      typeof upForecast.predictedPipsP10 === "number" &&
+      typeof upForecast.predictedPipsP90 === "number"
+        ? ` [${upForecast.predictedPipsP10 >= 0 ? "+" : ""}${upForecast.predictedPipsP10.toFixed(
+            1
+          )}..${upForecast.predictedPipsP90 >= 0 ? "+" : ""}${upForecast.predictedPipsP90.toFixed(1)}p]`
+        : "";
+    const volInfo = upForecast.volatilityRegime ? `, vol=${upForecast.volatilityRegime}` : "";
+    const alignInfo = isDivergent ? ", divergen priced-in (dimoderasi)" : "";
+    eventDlSummary = `Proyeksi ${upForecast.eventCode.toUpperCase()}: ${upForecast.predictedSummary} -> ΔXAU ${pips >= 0 ? "+" : ""}${pips.toFixed(1)}p${bandInfo}${volInfo} (edge=${upForecast.edgeStatus}${alignInfo})`;
   }
   components.push({
-    name: "ml_4h",
-    label: "Model ML 4H (LightGBM)",
+    name: "event_forecast_dl",
+    label: "Prediksi Event Makro AI (DL)",
     weight: 0.3,
-    score: mlScore,
-    available: mlAvailable,
-    summary: mlSummary,
+    score: eventDlScore,
+    available: eventDlAvailable,
+    summary: eventDlSummary,
   });
 
   // 2. Struktur Teknikal Multi-TF (MA20, BB20, RSI14 pada H1 & 15m)
@@ -185,14 +202,13 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
   components.push({
     name: "technicals",
     label: "Teknikal H1/15m (MA20·BB·RSI)",
-    weight: 0.25,
+    weight: 0.3,
     score: techScore,
     available: techAvailable,
     summary: techAvailable ? techNotes.join(" · ") : "Data indikator belum cukup.",
   });
 
   // 3. Risiko & Kejutan Kalender Makro
-  const cal = input.calendarSummary;
   const hoursLeft =
     cal?.hoursToNextHighImpact !== undefined && cal?.hoursToNextHighImpact !== null
       ? cal.hoursToNextHighImpact
@@ -210,54 +226,30 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
     )} jam ke depan.`;
   }
 
-  const upForecast = cal?.upcomingForecast ?? null;
   const macroAvailable =
     cal != null &&
-    (upForecast !== null ||
+    (eventRiskBlocked ||
       typeof cal.eventStudyMeanPips === "number" ||
       typeof cal.recentSurpriseZ === "number");
   let macroScore = 0;
-  let macroSummary = "Tidak ada proyeksi event makro aktif.";
+  let macroSummary = "Belum ada data historis kejutan kalender aktif.";
   if (macroAvailable && cal) {
-    if (upForecast) {
-      const pips = upForecast.expectedMedianPips ?? 0;
-      const rangeScale = Math.max((upForecast.predictedRangePips ?? 50) * 0.5, 25);
-      const edgeDamp =
-        upForecast.edgeStatus === "strong"
-          ? 1.0
-          : upForecast.edgeStatus === "moderate"
-            ? 0.85
-            : upForecast.edgeStatus === "weak"
-              ? 0.55
-              : 0.3;
-      // Skor kontinu linier proporsional terhadap Δpips/range, bukan label kasar
-      const rawLinear = clamp(pips / rangeScale, -0.9, 0.9);
-      macroScore = Number((rawLinear * edgeDamp).toFixed(3));
-      const bandInfo =
-        typeof upForecast.predictedPipsP10 === "number" &&
-        typeof upForecast.predictedPipsP90 === "number"
-          ? ` [${upForecast.predictedPipsP10 >= 0 ? "+" : ""}${upForecast.predictedPipsP10.toFixed(
-              1
-            )}..${upForecast.predictedPipsP90 >= 0 ? "+" : ""}${upForecast.predictedPipsP90.toFixed(1)}p]`
-          : "";
-      const volInfo = upForecast.volatilityRegime ? `, vol=${upForecast.volatilityRegime}` : "";
-      macroSummary = `Proyeksi ${upForecast.eventCode.toUpperCase()}: ${upForecast.predictedSummary} → ΔXAU ${pips >= 0 ? "+" : ""}${pips.toFixed(1)}p${bandInfo}${volInfo} (edge=${upForecast.edgeStatus})`;
-    } else {
-      const consistency = clamp((cal.eventStudyConsistencyPct ?? 50) / 100, 0, 1);
-      if (typeof cal.eventStudyMeanPips === "number" && cal.eventStudyMeanPips !== 0) {
-        const dir = cal.eventStudyMeanPips > 0 ? 1 : -1;
-        macroScore = Number((dir * clamp(consistency, 0.2, 0.9)).toFixed(3));
-        macroSummary = `Historis event rata-rata ${cal.eventStudyMeanPips > 0 ? "+" : ""}${cal.eventStudyMeanPips}p (konsistensi ${(consistency * 100).toFixed(0)}%)`;
-      } else if (typeof cal.recentSurpriseZ === "number") {
-        macroScore = Number(clamp(-cal.recentSurpriseZ / 3, -0.8, 0.8).toFixed(3));
-        macroSummary = `Kejutan makro terakhir Z=${cal.recentSurpriseZ >= 0 ? "+" : ""}${cal.recentSurpriseZ.toFixed(2)}σ`;
-      }
+    const consistency = clamp((cal.eventStudyConsistencyPct ?? 50) / 100, 0, 1);
+    if (typeof cal.eventStudyMeanPips === "number" && cal.eventStudyMeanPips !== 0) {
+      const dir = cal.eventStudyMeanPips > 0 ? 1 : -1;
+      macroScore = Number((dir * clamp(consistency, 0.2, 0.9)).toFixed(3));
+      macroSummary = `Historis event rata-rata ${cal.eventStudyMeanPips > 0 ? "+" : ""}${cal.eventStudyMeanPips}p (konsistensi ${(consistency * 100).toFixed(0)}%)`;
+    } else if (typeof cal.recentSurpriseZ === "number") {
+      macroScore = Number(clamp(-cal.recentSurpriseZ / 3, -0.8, 0.8).toFixed(3));
+      macroSummary = `Deviasi rilis terakhir Z=${cal.recentSurpriseZ >= 0 ? "+" : ""}${cal.recentSurpriseZ.toFixed(2)}σ`;
+    } else if (eventRiskWarning) {
+      macroSummary = eventRiskWarning;
     }
   }
   components.push({
-    name: "macro_event",
-    label: "Kalender & Event Makro",
-    weight: 0.2,
+    name: "macro_calendar",
+    label: "Risiko & Kejutan Kalender Makro",
+    weight: 0.15,
     score: macroScore,
     available: macroAvailable,
     summary: eventRiskWarning ?? macroSummary,
@@ -333,22 +325,24 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
   const candidateBias: DecisionBias =
     absScore >= 0.12 ? (compositeScore > 0 ? "BULLISH" : "BEARISH") : "WAIT";
 
-  // Level SL & TP berbasis ATR14 + proyeksi model
+  // Level SL & TP berbasis ATR14 + proyeksi event makro AI
   const slDistance = clamp(1.5 * atr14, 4.0, 45.0);
-  const mlMoveUsd =
-    mlAvailable && typeof ml?.predicted_return_pct === "number"
-      ? Math.abs(ml.predicted_return_pct / 100) * entryPrice
+  const eventMoveUsd =
+    upForecast && typeof upForecast.expectedMedianPips === "number"
+      ? Math.abs(upForecast.expectedMedianPips) / 10
       : 0;
-  const tpDistance = clamp(Math.max(2.4 * atr14, mlMoveUsd * 1.4), slDistance * 1.5, 90.0);
+  const tpDistance = clamp(Math.max(2.4 * atr14, eventMoveUsd * 1.4), slDistance * 1.5, 90.0);
   const riskReward = Number((tpDistance / slDistance).toFixed(2));
 
   // Probabilitas menang terkalibrasi (konservatif, tidak melebih-lebihkan)
-  const hitRatioAdj =
-    typeof ml?.hit_ratio_sig === "number" && Number.isFinite(ml.hit_ratio_sig)
-      ? (ml.hit_ratio_sig - 0.5) * 0.35
-      : 0;
+  const edgeAdj =
+    upForecast?.edgeStatus === "strong"
+      ? 0.025
+      : upForecast?.edgeStatus === "moderate"
+        ? 0.015
+        : 0;
   const winProbability = Number(
-    clamp(0.46 + 0.15 * absScore * Math.min(activeWeightSum / 0.85, 1) + hitRatioAdj, 0.38, 0.65).toFixed(3)
+    clamp(0.46 + 0.15 * absScore * Math.min(activeWeightSum / 0.85, 1) + edgeAdj, 0.38, 0.65).toFixed(3)
   );
   const expectedValueR = Number((winProbability * riskReward - (1 - winProbability)).toFixed(3));
   const expectedValuePips = Number(

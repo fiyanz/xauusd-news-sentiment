@@ -11,6 +11,7 @@ import {
   DataRow,
   EmptyNote,
   Footnote,
+  InfoHint,
   Section,
   Stat,
   type Tone,
@@ -80,6 +81,7 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 const BULAN_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const HARI_ID = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
 
 function formatUtcShort(iso: string | null | undefined): string {
   if (!iso) return "--";
@@ -88,6 +90,32 @@ function formatUtcShort(iso: string | null | undefined): string {
   const dd = String(d.getUTCDate()).padStart(2, "0");
   const mon = BULAN_ID[d.getUTCMonth()] ?? "";
   return `${dd} ${mon} ${d.getUTCFullYear()} · ${d.toISOString().slice(11, 16)} UTC`;
+}
+
+function formatWibAndUtc(iso: string | null | undefined): string {
+  if (!iso) return "--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const wib = new Date(d.getTime() + 7 * 3600_000);
+  const hari = HARI_ID[wib.getUTCDay()] ?? "";
+  const dd = String(wib.getUTCDate()).padStart(2, "0");
+  const mon = BULAN_ID[wib.getUTCMonth()] ?? "";
+  const yr = wib.getUTCFullYear();
+  const hhmmWib = wib.toISOString().slice(11, 16);
+  const utcDd = String(d.getUTCDate()).padStart(2, "0");
+  const utcMon = BULAN_ID[d.getUTCMonth()] ?? "";
+  const hhmmUtc = d.toISOString().slice(11, 16);
+  return `${hari}, ${dd} ${mon} ${yr} · ${hhmmWib} WIB (${utcDd} ${utcMon} ${hhmmUtc} UTC)`;
+}
+
+function formatWibDateChip(iso: string | null | undefined): string {
+  if (!iso) return "--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--";
+  const wib = new Date(d.getTime() + 7 * 3600_000);
+  const dd = String(wib.getUTCDate()).padStart(2, "0");
+  const mon = BULAN_ID[wib.getUTCMonth()] ?? "";
+  return `${dd} ${mon}`;
 }
 
 function formatMacroValue(val: number | null | undefined, code: string): string {
@@ -328,6 +356,23 @@ export default function EventForecastPanel({
     .slice(-5)
     .reverse();
 
+  const relRangePips = xau.predicted_release_range_pips ?? xau.typical_release_range_pips;
+  const relRangeUsd = relRangePips / 10.0;
+  const theoryBias = xau.macro_theory_bias ?? "NEUTRAL";
+  const theoryP50 = xau.macro_theory_pips_p50 ?? 0;
+  const isAligned = xau.direction_alignment !== "DIVERGENT_PRICED_IN";
+  const theoryLabel =
+    theoryBias === "BULLISH" ? "Dorong Naik (Bullish)" : theoryBias === "BEARISH" ? "Tekan Turun (Bearish)" : "Netral";
+  const empBiasLabel =
+    xau.expected_bias === "BULLISH"
+      ? "Cenderung Naik (Bullish)"
+      : xau.expected_bias === "BEARISH"
+      ? "Cenderung Turun (Bearish)"
+      : "Netral / Dua Arah";
+  const stage1SummaryText = isFomc
+    ? `${active.fomc_predicted_action ?? "HOLD"} (proyeksi ${active.predicted_rate_p50?.toFixed(2) ?? "--"}% vs sblm ${active.previous_value.toFixed(2)}%)`
+    : `${formatMacroValue(active.predicted_p50, active.event_code)} (vs sblm ${formatMacroValue(active.previous_value, active.event_code)})`;
+
   return (
     <div className="space-y-4">
       {/* Selector event mendatang urut jadwal terdekat */}
@@ -351,7 +396,7 @@ export default function EventForecastPanel({
               >
                 <span>{shortCodeLabel(fc.event_code)}</span>
                 <span className={`text-[10px] ${isSel ? "text-white/85" : "text-ex-muted/75"}`}>
-                  {formatUtcShort(fc.release_timestamp_utc).split(" · ")[0]}
+                  {formatWibDateChip(fc.release_timestamp_utc)}
                 </span>
               </button>
             );
@@ -371,6 +416,33 @@ export default function EventForecastPanel({
         </div>
       </div>
 
+      {/* Ikhtisar Prediksi Stage 1 -> Stage 2 untuk pembaca non-IT */}
+      <div className="rounded-md border border-ex-border bg-ex-surface/50 px-3.5 py-2.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="font-semibold text-ex-text inline-flex items-center gap-1.5">
+            <span>Ikhtisar Prediksi: Alur Stage 1 → Stage 2</span>
+            <InfoHint
+              title="Cara Membaca Prediksi 2 Tahap"
+              text="Stage 1 memprediksi angka/keputusan ekonomi AS yang akan diumumkan. Stage 2 menerjemahkan hasil Stage 1 tersebut menjadi perkiraan arah bersih (P50) dan lebar ayunan 1 jam harga XAU/USD."
+            />
+          </span>
+          <span className="text-ex-muted tabular-nums">
+            Jadwal: <strong className="text-ex-text font-medium">{formatWibAndUtc(active.release_timestamp_utc)}</strong>
+          </span>
+        </div>
+        <p className="text-xs text-ex-text/90 leading-relaxed">
+          <strong>Stage 1</strong> memperkirakan hasil rilis{" "}
+          <strong>{shortCodeLabel(active.event_code)}</strong>: <span className="text-ex-text font-medium">{stage1SummaryText}</span>.{" "}
+          Dampaknya di <strong>Stage 2</strong> terhadap emas diproyeksikan{" "}
+          <strong className={xauTone === "blue" ? "text-ex-blue" : xauTone === "red" ? "text-ex-red" : "text-ex-yellow"}>
+            {empBiasLabel} ({formatUsdDelta(pipsP50)} / {formatPipsSigned(pipsP50)})
+          </strong>{" "}
+          dengan potensi ayunan 1 jam saat rilis sekitar{" "}
+          <strong className="text-ex-text">${relRangeUsd.toFixed(2)} ({relRangePips.toFixed(1)}p)</strong>{" "}
+          [{isAligned ? "Teori Makro & Empiris AI Sepakat" : "Berbeda dari Teori Makro · Efek Priced-In"}].
+        </p>
+      </div>
+
       {/* Grid utama: Stage 1 Prediksi Makro Kontinu vs Stage 2 Regresi Kontinu XAU/USD */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1.35fr)] gap-6">
         {/* Kiri: Stage 1 Prediksi Makro */}
@@ -378,9 +450,11 @@ export default function EventForecastPanel({
           <Section
             first
             label={`Stage 1 · Proyeksi ${active.event_name}`}
+            subtitle="Memprediksi angka atau keputusan ekonomi AS sebelum data resmi diumumkan."
+            hint="Stage 1 menganalisis tren data makro lampau (CPI, PPI, pengangguran, upah, yield obligasi US 2Y/10Y, DXY) serta sentimen berita pra-rilis untuk memperkirakan hasil pengumuman."
             aside={
               <span className="text-[11px] text-ex-muted tabular-nums">
-                {formatUtcShort(active.release_timestamp_utc)}
+                {formatWibDateChip(active.release_timestamp_utc)}
               </span>
             }
           >
@@ -440,7 +514,13 @@ export default function EventForecastPanel({
                 {active.fedwatch_market_implied && (
                   <div className="rounded border border-ex-border bg-ex-bg/50 px-2.5 py-2 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-ex-muted">CME FedWatch Implied (ZQ=F + US 2Y)</span>
+                      <span className="text-ex-muted inline-flex items-center gap-1">
+                        <span>CME FedWatch Implied (ZQ=F + US 2Y)</span>
+                        <InfoHint
+                          title="Model AI vs CME FedWatch (ZQ=F)"
+                          text="Bagian atas adalah probabilitas model AI historis, sedangkan kotak ini membaca harga kontrak futures suku bunga CME (ZQ=F) & obligasi US 2Y sebagai ekspektasi langsung pelaku pasar. Keduanya dapat berbeda bila pasar lebih agresif."
+                        />
+                      </span>
                       <span className="font-medium text-ex-text tabular-nums">
                         {active.fedwatch_market_implied.implied_rate_pct.toFixed(2)}%
                         {active.fedwatch_market_implied.implied_delta_bps !== null
@@ -505,18 +585,24 @@ export default function EventForecastPanel({
                   }
                   size="2xl"
                   sub={
-                    <div className="text-[11px] text-ex-muted">
-                      Sebelumnya:{" "}
-                      <strong className="text-ex-text font-medium">
-                        {formatMacroValue(active.previous_value, active.event_code)}
-                      </strong>{" "}
-                      · Delta proyeksi:{" "}
-                      <strong className="text-ex-text font-medium">
-                        {active.expected_delta_vs_previous >= 0 ? "+" : ""}
-                        {active.event_code === "nfp"
-                          ? `${Math.round(active.expected_delta_vs_previous)}K`
-                          : `${active.expected_delta_vs_previous.toFixed(3)}%`}
-                      </strong>
+                    <div className="text-[11px] text-ex-muted flex flex-wrap items-center gap-1">
+                      <span>
+                        Sebelumnya:{" "}
+                        <strong className="text-ex-text font-medium">
+                          {formatMacroValue(active.previous_value, active.event_code)}
+                        </strong>{" "}
+                        · Delta proyeksi:{" "}
+                        <strong className="text-ex-text font-medium">
+                          {active.expected_delta_vs_previous >= 0 ? "+" : ""}
+                          {active.event_code === "nfp"
+                            ? `${Math.round(active.expected_delta_vs_previous)}K`
+                            : `${active.expected_delta_vs_previous.toFixed(3)}%`}
+                        </strong>
+                      </span>
+                      <InfoHint
+                        title="Arti Kuantil P10, P50, P90"
+                        text="P50 adalah estimasi utama (nilai tengah/paling mungkin). P10 dan P90 adalah batas bawah serta batas atas rentang keyakinan 80% jika rilis menyimpang."
+                      />
                     </div>
                   }
                 />
@@ -533,7 +619,11 @@ export default function EventForecastPanel({
             )}
           </Section>
 
-          <Section label="Pendorong utama prediksi (Saliensi Point-in-Time)">
+          <Section
+            label="Pendorong utama prediksi (Saliensi Point-in-Time)"
+            subtitle="Faktor historis sebelum rilis yang paling kuat menggeser proyeksi Stage 1."
+            hint="Saliensi Point-in-Time mengukur seberapa besar sensitivitas model terhadap masing-masing indikator menggunakan hanya data yang sudah terbit sebelum jadwal rilis."
+          >
             {active.top_drivers?.length > 0 ? (
               <div>
                 {active.top_drivers.map((d, idx) => (
@@ -561,8 +651,12 @@ export default function EventForecastPanel({
           </Section>
 
           {active.macro_context_snapshot && (
-            <Section label="Konteks Makro Point-in-Time (FRED + Futures)">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] tabular-nums">
+            <Section
+              label="Konteks Makro Point-in-Time (FRED + Futures)"
+              subtitle="Kondisi ekonomi AS terakhir (inflasi, tenaga kerja, & imbal hasil) yang dibaca model."
+              hint="m/m (Month-over-Month) = perubahan dari bulan lalu untuk membaca momentum jangka pendek; y/y (Year-over-Year) = perubahan dibanding bulan sama tahun lalu (acuan inflasi tahunan The Fed)."
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px] tabular-nums">
                 <div className="flex justify-between border-b border-ex-border/40 py-0.5">
                   <span className="text-ex-muted">CPI y/y</span>
                   <span className="text-ex-text font-medium">
@@ -629,52 +723,97 @@ export default function EventForecastPanel({
           <Section
             first
             label={`Stage 2 · Prediksi Kontinu XAU/USD (${xau.dl_model_name ?? "PyTorch DL"})`}
+            subtitle="Menerjemahkan proyeksi Stage 1 menjadi arah bersih (P50) & lebar ayunan harga emas saat rilis."
+            hint="Proyeksi Empiris AI (P50) adalah rata-rata berbobot dari 3 skenario di bawah berdasarkan peluang Stage 1. Rentang Ayunan 1 Jam mengukur total jarak high–low pada jam rilis, berbeda dengan P10–P90 yang merupakan batas risiko arah 80%."
             aside={
-              xau.volatility_regime ? (
-                <Badge
-                  tone={
-                    xau.volatility_regime === "TINGGI"
-                      ? "red"
-                      : xau.volatility_regime === "RENDAH"
-                      ? "muted"
-                      : "yellow"
-                  }
-                >
-                  Vol {xau.volatility_regime}
+              <div className="flex items-center gap-1.5">
+                {xau.volatility_regime ? (
+                  <Badge
+                    tone={
+                      xau.volatility_regime === "TINGGI"
+                        ? "red"
+                        : xau.volatility_regime === "RENDAH"
+                        ? "muted"
+                        : "yellow"
+                    }
+                    title={`Skala volatilitas seragam lintas 4 event makro (rata-rata historis ${shortCodeLabel(active.event_code)}: $${(xau.typical_release_range_pips / 10).toFixed(2)} / ${xau.typical_release_range_pips.toFixed(0)}p)`}
+                  >
+                    Vol {xau.volatility_regime}
+                  </Badge>
+                ) : null}
+                <Badge tone={isAligned ? "blue" : "yellow"}>
+                  {isAligned ? "Teori & AI Sepakat" : "Efek Priced-In"}
                 </Badge>
-              ) : null
+              </div>
             }
           >
             <Stat
-              label="Proyeksi perubahan kontinu ΔXAU/USD saat rilis (P50)"
-              value={`${formatPipsSigned(pipsP50)} (${formatUsdDelta(pipsP50)})`}
+              label="Proyeksi perubahan kontinu ΔXAU/USD saat rilis (P50 Empiris AI)"
+              value={`${formatUsdDelta(pipsP50)} (${formatPipsSigned(pipsP50)})`}
               tone={xauTone}
               size="xl"
               sub={
-                <div className="space-y-1 text-[11px] text-ex-muted">
-                  <div>
+                <div className="space-y-1.5 text-[11px] text-ex-muted">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     {anchoredTargetUsd !== null ? (
-                      <>
+                      <span>
                         Target terjangkar:{" "}
                         <strong className="text-ex-text font-medium">
                           ${anchoredTargetUsd.toFixed(2)}
-                        </strong>{" "}
-                        ·{" "}
-                      </>
+                        </strong>
+                      </span>
                     ) : null}
-                    Rentang volatilitas DL:{" "}
-                    <strong className="text-ex-text font-medium">
-                      {typeof xau.predicted_release_range_pips === "number"
-                        ? `${xau.predicted_release_range_pips.toFixed(1)}p (±$${(
-                            xau.predicted_release_range_pips / 20
-                          ).toFixed(2)})`
-                        : `${xau.typical_release_range_pips.toFixed(1)}p`}
-                    </strong>{" "}
-                    · Slope DL:{" "}
-                    <strong className="text-ex-text font-medium">
-                      {xau.beta_pips_per_sigma >= 0 ? "+" : ""}
-                      {xau.beta_pips_per_sigma.toFixed(1)}p/1σ
-                    </strong>
+                    <span className="inline-flex items-center gap-1">
+                      · Rentang ayunan 1 jam rilis:{" "}
+                      <strong className="text-ex-text font-medium">
+                        ${relRangeUsd.toFixed(2)} ({relRangePips.toFixed(1)}p)
+                      </strong>
+                      <span className="text-ex-muted/80">
+                        (hist. ${(xau.typical_release_range_pips / 10).toFixed(2)} / {xau.typical_release_range_pips.toFixed(0)}p)
+                      </span>
+                      <InfoHint
+                        title="Ayunan 1 Jam vs Batas Risiko P10–P90"
+                        text={`Rentang ayunan $${relRangeUsd.toFixed(2)} (${relRangePips.toFixed(1)}p) adalah perkiraan total gerak High-to-Low pada 1 jam rilis (skala volatilitas seragam lintas event). Sedangkan P10–P90 (${formatUsdDelta(pipsP10)} s.d. ${formatUsdDelta(pipsP90)}) adalah batas bawah–atas perubahan arah bersih (close vs pre-rilis) pada keyakinan 80%.`}
+                      />
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      · Slope DL:{" "}
+                      <strong className="text-ex-text font-medium">
+                        {xau.beta_pips_per_sigma >= 0 ? "+" : ""}
+                        {xau.beta_pips_per_sigma.toFixed(1)}p/1σ
+                      </strong>
+                      <InfoHint
+                        title="Slope DL (Sensitivitas per 1σ)"
+                        text="Mengukur berapa pips perubahan proyeksi emas setiap kenaikan 1 standar deviasi kejutan hawkish. Nilai negatif sesuai teori makro (kejutan hawkish menekan emas); positif menandakan pola historis priced-in."
+                        align="right"
+                      />
+                    </span>
+                  </div>
+                  <div className="rounded border border-ex-border/70 bg-ex-bg/40 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Arah Teori Makro:{" "}
+                      <strong
+                        className={
+                          theoryBias === "BULLISH"
+                            ? "text-ex-blue"
+                            : theoryBias === "BEARISH"
+                            ? "text-ex-red"
+                            : "text-ex-yellow"
+                        }
+                      >
+                        {theoryLabel} ({formatUsdDelta(theoryP50)} / {formatPipsSigned(theoryP50)})
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px]">
+                      <span>{isAligned ? "Selaras dengan pola empiris AI" : "Berbeda dari pola empiris AI"}</span>
+                      {xau.alignment_explanation ? (
+                        <InfoHint
+                          title="Empiris AI vs Teori Makro"
+                          text={xau.alignment_explanation}
+                          align="right"
+                        />
+                      ) : null}
+                    </span>
                   </div>
                 </div>
               }
@@ -687,39 +826,64 @@ export default function EventForecastPanel({
               p75={pipsP75}
               p90={pipsP90}
               anchorValue={0}
-              formatFn={(v) => formatPipsSigned(v)}
+              formatFn={(v) => `${formatUsdDelta(v)} (${formatPipsSigned(v)})`}
             />
 
             {/* Matriks 3 Skenario Kontinu */}
             <div className="mt-3 text-xs tabular-nums">
-              <div className="grid grid-cols-[1.3fr_0.5fr_0.9fr_0.9fr] gap-2 text-[11px] text-ex-muted font-medium pb-1.5 border-b border-ex-border">
+              <div className="flex items-center justify-between text-[11px] text-ex-muted mb-1">
+                <span className="font-medium text-ex-text/90 inline-flex items-center gap-1">
+                  <span>Matriks 3 Skenario Rilis (Sumber Perhitungan P50 Stage 2)</span>
+                  <InfoHint
+                    title="Konsistensi Stage 1 → Stage 2"
+                    text="Angka P50 Stage 2 di atas adalah penjumlahan (Peluang × Proyeksi AI) dari ketiga skenario di bawah ini, sehingga skenario dengan peluang terbesar otomatis mendominasi proyeksi utama."
+                  />
+                </span>
+              </div>
+              <div className="overflow-x-auto dock-scroll -mx-1 px-1">
+              <div className="min-w-[440px]">
+              <div className="grid grid-cols-[1.25fr_0.45fr_0.75fr_0.85fr_0.8fr] gap-2 text-[11px] text-ex-muted font-medium pb-1.5 border-b border-ex-border">
                 <span>Skenario Rilis</span>
-                <span className="text-right">Prob.</span>
-                <span className="text-right">Prediksi DL</span>
+                <span className="text-right">Peluang</span>
+                <span className="text-right">Teori Makro</span>
+                <span className="text-right">Proyeksi AI</span>
                 <span className="text-right">Median Hist.</span>
               </div>
               {xau.scenarios.map((sc) => {
                 const cfP50 = sc.dl_predicted_pips_p50 ?? sc.median_pips;
                 const sTone: Tone = cfP50 > 5 ? "blue" : cfP50 < -5 ? "red" : "yellow";
+                const thBias = sc.macro_theory_bias ?? "NEUTRAL";
+                const thTone: Tone = thBias === "BULLISH" ? "blue" : thBias === "BEARISH" ? "red" : "yellow";
                 return (
                   <div
                     key={sc.scenario}
                     title={sc.trigger_condition}
-                    className="grid grid-cols-[1.3fr_0.5fr_0.9fr_0.9fr] gap-2 py-1.5 border-b border-ex-border/40 last:border-b-0 items-center"
+                    className="grid grid-cols-[1.25fr_0.45fr_0.75fr_0.85fr_0.8fr] gap-2 py-1.5 border-b border-ex-border/40 last:border-b-0 items-center"
                   >
                     <div className="min-w-0">
                       <div className="text-ex-text font-medium truncate">{sc.label}</div>
                       <div className="text-[10px] text-ex-muted truncate">
                         {typeof sc.dl_predicted_pips_p10 === "number" &&
                         typeof sc.dl_predicted_pips_p90 === "number"
-                          ? `DL P10..P90 ${formatPipsSigned(sc.dl_predicted_pips_p10)}..${formatPipsSigned(
+                          ? `Batas 80%: ${formatUsdDelta(sc.dl_predicted_pips_p10)}..${formatUsdDelta(
                               sc.dl_predicted_pips_p90
                             )}`
                           : `IQR ${sc.p25_pips}..${sc.p75_pips}p`}
                       </div>
                     </div>
-                    <span className="text-right text-ex-muted">
-                      {sc.probability_pct.toFixed(0)}%
+                    <span className="text-right text-ex-text font-medium">
+                      {sc.probability_pct.toFixed(1)}%
+                    </span>
+                    <span
+                      className={`text-right text-[11px] font-medium ${
+                        thTone === "blue"
+                          ? "text-ex-blue"
+                          : thTone === "red"
+                          ? "text-ex-red"
+                          : "text-ex-yellow"
+                      }`}
+                    >
+                      {thBias === "BULLISH" ? "Naik" : thBias === "BEARISH" ? "Turun" : "Netral"}
                     </span>
                     <span
                       className={`text-right font-semibold ${
@@ -729,8 +893,12 @@ export default function EventForecastPanel({
                           ? "text-ex-red"
                           : "text-ex-yellow"
                       }`}
+                      title={`Rentang ayunan skenario: ${sc.dl_predicted_range_pips ?? sc.typical_range_pips}p`}
                     >
-                      {formatPipsSigned(cfP50)}
+                      {formatUsdDelta(cfP50)}{" "}
+                      <span className="text-[10px] font-normal text-ex-muted">
+                        ({formatPipsSigned(cfP50)})
+                      </span>
                     </span>
                     <span className="text-right text-ex-muted">
                       {formatPipsSigned(sc.median_pips)}{" "}
@@ -739,16 +907,46 @@ export default function EventForecastPanel({
                   </div>
                 );
               })}
+              </div>
+              </div>
+              {!isAligned && xau.alignment_explanation ? (
+                <p className="mt-2 text-[11px] text-ex-yellow/90 leading-snug">
+                  Catatan Arah: {xau.alignment_explanation}
+                </p>
+              ) : null}
             </div>
           </Section>
+        </div>
+      </div>
 
-          {/* Evaluasi Walk-Forward Kontinu */}
-          <Section label={`Validasi OOS Walk-Forward (${evalMeta.selected_model})`}>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums pb-2">
+      {/* Seksi Riset & Validasi Statistik (Tertutup default, seluruh informasi teknis tetap utuh 100%) */}
+      <Section
+        label={`Detail Validasi OOS & Metodologi Model (${evalMeta.selected_model})`}
+        subtitle="Bukti uji out-of-sample (data masa depan tak terlihat saat training), arena arsitektur PyTorch, kurva konvergensi, dan unduh arsip riset CSV."
+        hint="Buka panel ini jika ingin memverifikasi akurasi model di masa lalu: Brier/MAE makin kecil makin akurat, Cakupan P10–P90 idealnya mendekati 80%, dan Range Rank IC mendekati +1 berarti model makin tepat memprediksi kapan emas bergerak lebar vs tenang."
+      >
+        <details className="group">
+          <summary className="cursor-pointer rounded-md border border-ex-border/70 bg-ex-surface/40 px-3 py-2 text-xs text-ex-muted hover:text-ex-text flex items-center justify-between">
+            <span>
+              Validasi OOS Walk-Forward · Arena LSTM/GRU/Transformer · Kurva Training Loss · 4 Fold · Arsip CSV
+            </span>
+            <span className="text-[11px] text-ex-blue font-medium group-open:hidden">Tampilkan detail teknis</span>
+            <span className="text-[11px] text-ex-blue font-medium hidden group-open:inline">Tutup detail teknis</span>
+          </summary>
+
+          <div className="space-y-4 pt-3">
+            {/* Ringkasan Validasi OOS Walk-Forward */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums pb-2 border-b border-ex-border/50">
               {isFomc ? (
                 <>
                   <div>
-                    <div className="text-[11px] text-ex-muted">Akurasi OOS</div>
+                    <div className="text-[11px] text-ex-muted inline-flex items-center gap-1">
+                      <span>Akurasi OOS</span>
+                      <InfoHint
+                        title="Akurasi Out-of-Sample"
+                        text="Persentase ketepatan keputusan Cut/Hold/Hike pada data uji yang belum pernah dilihat saat training."
+                      />
+                    </div>
                     <div className="font-semibold text-ex-text">
                       {evalMeta.direction_hit_rate_pct != null
                         ? `${evalMeta.direction_hit_rate_pct.toFixed(1)}%`
@@ -756,7 +954,13 @@ export default function EventForecastPanel({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-ex-muted">Brier vs Base</div>
+                    <div className="text-[11px] text-ex-muted inline-flex items-center gap-1">
+                      <span>Brier vs Base</span>
+                      <InfoHint
+                        title="Brier Score"
+                        text="Mengukur akurasi probabilitas (makin kecil makin baik). Nilai model di bawah Base menandakan probabilitas AI lebih tajam daripada menebak persentase historis konstan."
+                      />
+                    </div>
                     <div className="font-semibold text-ex-text">
                       {evalMeta.brier_score?.toFixed(3) ?? "--"} vs{" "}
                       {evalMeta.baseline_brier_score?.toFixed(3) ?? "--"}
@@ -766,13 +970,25 @@ export default function EventForecastPanel({
               ) : (
                 <>
                   <div>
-                    <div className="text-[11px] text-ex-muted">MAE vs Baseline</div>
+                    <div className="text-[11px] text-ex-muted inline-flex items-center gap-1">
+                      <span>MAE vs Baseline</span>
+                      <InfoHint
+                        title="Mean Absolute Error (MAE)"
+                        text="Rata-rata selisih absolut antara prediksi dan angka aktual (makin kecil makin baik). Di bawah Baseline artinya lebih akurat daripada menebak angka bulan lalu."
+                      />
+                    </div>
                     <div className="font-semibold text-ex-text">
                       {evalMeta.mae_model} vs {evalMeta.mae_baseline}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-ex-muted">Skill MAE</div>
+                    <div className="text-[11px] text-ex-muted inline-flex items-center gap-1">
+                      <span>Skill MAE</span>
+                      <InfoHint
+                        title="Skill MAE"
+                        text="Persentase perbaikan error dibanding baseline. Angka positif (+) berarti model mengalahkan tebakan standar."
+                      />
+                    </div>
                     <div
                       className={`font-semibold ${
                         evalMeta.mae_skill_pct > 0 ? "text-ex-blue" : "text-ex-red"
@@ -785,7 +1001,13 @@ export default function EventForecastPanel({
                 </>
               )}
               <div>
-                <div className="text-[11px] text-ex-muted">Cakupan P10–P90</div>
+                <div className="text-[11px] text-ex-muted inline-flex items-center gap-1">
+                  <span>Cakupan P10–P90</span>
+                  <InfoHint
+                    title="Cakupan Interval 80%"
+                    text="Persentase data aktual yang benar-benar jatuh di dalam pita P10–P90. Target kalibrasi ideal mendekati 80%."
+                  />
+                </div>
                 <div className="font-semibold text-ex-text">
                   {evalMeta.interval_80_coverage_pct != null
                     ? `${evalMeta.interval_80_coverage_pct.toFixed(1)}%`
@@ -796,7 +1018,14 @@ export default function EventForecastPanel({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-ex-muted">XAU Range Rank IC</div>
+                <div className="text-[11px] text-ex-muted inline-flex items-center gap-1">
+                  <span>XAU Range Rank IC</span>
+                  <InfoHint
+                    title="Range Rank Information Coefficient"
+                    text="Korelasi peringkat antara besar rentang yang diprediksi model vs rentang nyata XAU/USD. Nilai positif tinggi (> 0,40) menandakan model jitu membedakan hari sepi vs bergejolak."
+                    align="right"
+                  />
+                </div>
                 <div className="font-semibold text-ex-blue">
                   {xau.xau_oos_evaluation ? `${xau.xau_oos_evaluation.range_rank_ic}` : "--"}{" "}
                   <span className="text-[10px] font-normal text-ex-muted">
@@ -807,7 +1036,7 @@ export default function EventForecastPanel({
             </div>
 
             {evalMeta.candidates && (
-              <div className="mt-1.5 pt-2 border-t border-ex-border/50 text-[11px] tabular-nums">
+              <div className="text-[11px] tabular-nums">
                 <div className="text-ex-muted mb-1 font-medium">
                   Arena Benchmark Deep Learning (LSTM vs GRU vs Temporal Transformer)
                 </div>
@@ -840,22 +1069,7 @@ export default function EventForecastPanel({
                 </div>
               </div>
             )}
-          </Section>
-        </div>
-      </div>
 
-      {/* Seksi Baru: Riwayat Training (Kurva Loss) & Uji Walk-Forward OOS */}
-      <Section label="Riwayat Training & Testing OOS (PyTorch Deep Learning)">
-        <details className="group" open>
-          <summary className="cursor-pointer text-xs text-ex-muted hover:text-ex-text flex items-center justify-between pb-2">
-            <span>
-              Kurva konvergensi epoch, tabel split Expanding Walk-Forward (4 fold), dan riwayat uji OOS kontinu
-            </span>
-            <span className="text-[11px] text-ex-muted group-open:hidden">Buka detail</span>
-            <span className="text-[11px] text-ex-muted hidden group-open:inline">Tutup detail</span>
-          </summary>
-
-          <div className="space-y-4 pt-1">
             {/* Kurva Loss Stage 1 & Stage 2 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {evalMeta.training_history ? (
@@ -879,74 +1093,78 @@ export default function EventForecastPanel({
             {/* Tabel 4-Fold Expanding Walk-Forward CV */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-[11px] tabular-nums">
               {evalMeta.fold_history && evalMeta.fold_history.length > 0 && (
-                <div>
-                  <div className="text-ex-muted font-medium mb-1.5">
-                    Split Walk-Forward Stage 1 ({shortCodeLabel(active.event_code)})
-                  </div>
-                  <div className="grid grid-cols-[auto_1fr_1fr_auto] gap-2 text-ex-muted pb-1 border-b border-ex-border">
-                    <span>Fold</span>
-                    <span>Train / Val</span>
-                    <span>OOS Test</span>
-                    <span className="text-right">OOS {evalMeta.fold_history[0]?.oos_metric_name}</span>
-                  </div>
-                  {evalMeta.fold_history.map((f) => (
-                    <div
-                      key={f.fold}
-                      className="grid grid-cols-[auto_1fr_1fr_auto] gap-2 py-1 border-b border-ex-border/30 last:border-b-0 items-center"
-                    >
-                      <span className="font-medium text-ex-text">F{f.fold}</span>
-                      <span className="text-ex-muted truncate" title={f.train_span}>
-                        {f.train_n}+{f.val_n} ({f.train_span})
-                      </span>
-                      <span className="text-ex-text truncate" title={f.test_span}>
-                        {f.test_n} ({f.test_span})
-                      </span>
-                      <span className="text-right text-ex-blue font-medium">
-                        {f.oos_metric}
-                        {typeof f.baseline_metric === "number" ? ` / ${f.baseline_metric}` : ""}
-                      </span>
+                <div className="overflow-x-auto dock-scroll -mx-1 px-1">
+                  <div className="min-w-[340px]">
+                    <div className="text-ex-muted font-medium mb-1.5">
+                      Split Walk-Forward Stage 1 ({shortCodeLabel(active.event_code)})
                     </div>
-                  ))}
+                    <div className="grid grid-cols-[auto_1fr_1fr_auto] gap-2 text-ex-muted pb-1 border-b border-ex-border">
+                      <span>Fold</span>
+                      <span>Train / Val</span>
+                      <span>OOS Test</span>
+                      <span className="text-right">OOS {evalMeta.fold_history[0]?.oos_metric_name}</span>
+                    </div>
+                    {evalMeta.fold_history.map((f) => (
+                      <div
+                        key={f.fold}
+                        className="grid grid-cols-[auto_1fr_1fr_auto] gap-2 py-1 border-b border-ex-border/30 last:border-b-0 items-center"
+                      >
+                        <span className="font-medium text-ex-text">F{f.fold}</span>
+                        <span className="text-ex-muted truncate" title={f.train_span}>
+                          {f.train_n}+{f.val_n} ({f.train_span})
+                        </span>
+                        <span className="text-ex-text truncate" title={f.test_span}>
+                          {f.test_n} ({f.test_span})
+                        </span>
+                        <span className="text-right text-ex-blue font-medium">
+                          {f.oos_metric}
+                          {typeof f.baseline_metric === "number" ? ` / ${f.baseline_metric}` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
               {/* Riwayat OOS Kontinu Prediksi vs Aktual */}
               {combinedRecords.length > 0 && (
-                <div>
-                  <div className="text-ex-muted font-medium mb-1.5">
-                    Uji OOS Terbaru (Prediksi Kontinu P50 [P10–P90] vs Aktual)
-                  </div>
-                  <div className="grid grid-cols-[auto_1fr_auto_auto] gap-2 text-ex-muted pb-1 border-b border-ex-border">
-                    <span>Tanggal</span>
-                    <span>Prediksi [P10..P90]</span>
-                    <span className="text-right">Aktual</span>
-                    <span className="text-right">Interval 80%</span>
-                  </div>
-                  {combinedRecords.map((rec, i) => (
-                    <div
-                      key={`${rec.release_timestamp_utc}-${i}`}
-                      className="grid grid-cols-[auto_1fr_auto_auto] gap-2 py-1 border-b border-ex-border/30 last:border-b-0 items-center"
-                    >
-                      <span className="text-ex-muted">
-                        {formatUtcShort(rec.release_timestamp_utc).split(" · ")[0]}
-                      </span>
-                      <span className="text-ex-text truncate">
-                        {formatMacroValue(rec.predicted_p50, active.event_code)}{" "}
-                        <span className="text-[10px] text-ex-muted">
-                          [{formatMacroValue(rec.predicted_p10, active.event_code)}..
-                          {formatMacroValue(rec.predicted_p90, active.event_code)}]
-                        </span>
-                      </span>
-                      <span className="text-right font-semibold text-ex-text">
-                        {formatMacroValue(rec.actual_value, active.event_code)}
-                      </span>
-                      <span className="text-right">
-                        <Badge tone={rec.within_80_interval ? "blue" : "yellow"}>
-                          {rec.within_80_interval ? "Dalam P10–P90" : `Err ${rec.abs_error}`}
-                        </Badge>
-                      </span>
+                <div className="overflow-x-auto dock-scroll -mx-1 px-1">
+                  <div className="min-w-[340px]">
+                    <div className="text-ex-muted font-medium mb-1.5">
+                      Uji OOS Terbaru (Prediksi Kontinu P50 [P10–P90] vs Aktual)
                     </div>
-                  ))}
+                    <div className="grid grid-cols-[auto_1fr_auto_auto] gap-2 text-ex-muted pb-1 border-b border-ex-border">
+                      <span>Tanggal</span>
+                      <span>Prediksi [P10..P90]</span>
+                      <span className="text-right">Aktual</span>
+                      <span className="text-right">Interval 80%</span>
+                    </div>
+                    {combinedRecords.map((rec, i) => (
+                      <div
+                        key={`${rec.release_timestamp_utc}-${i}`}
+                        className="grid grid-cols-[auto_1fr_auto_auto] gap-2 py-1 border-b border-ex-border/30 last:border-b-0 items-center"
+                      >
+                        <span className="text-ex-muted">
+                          {formatUtcShort(rec.release_timestamp_utc).split(" · ")[0]}
+                        </span>
+                        <span className="text-ex-text truncate">
+                          {formatMacroValue(rec.predicted_p50, active.event_code)}{" "}
+                          <span className="text-[10px] text-ex-muted">
+                            [{formatMacroValue(rec.predicted_p10, active.event_code)}..
+                            {formatMacroValue(rec.predicted_p90, active.event_code)}]
+                          </span>
+                        </span>
+                        <span className="text-right font-semibold text-ex-text">
+                          {formatMacroValue(rec.actual_value, active.event_code)}
+                        </span>
+                        <span className="text-right">
+                          <Badge tone={rec.within_80_interval ? "blue" : "yellow"}>
+                            {rec.within_80_interval ? "Dalam P10–P90" : `Err ${rec.abs_error}`}
+                          </Badge>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -979,7 +1197,7 @@ export default function EventForecastPanel({
       </Section>
 
       <Footnote>
-        Model memprediksi nilai kontinu (regresi multi-kuantil P10–P90, bukan label diskrit Up/Down/Netral) menggunakan fitur strict Point-in-Time sebelum rilis, lalu menskalakan dampak kontinu XAU/USD saat rilis. Untuk riset &amp; edukasi pasar (FR-10), bukan saran transaksi.
+        Model Stage 1 memprediksi angka/keputusan ekonomi AS sebelum rilis; Stage 2 menerjemahkannya menjadi proyeksi dampak XAU/USD berbasis data historis. Untuk riset dan edukasi pasar, bukan saran transaksi otomatis.
       </Footnote>
     </div>
   );

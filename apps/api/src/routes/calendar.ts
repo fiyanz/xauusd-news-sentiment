@@ -3,9 +3,11 @@
  * Interface = GET /api/v1/calendar/upcoming; FinancialClient & SentimentPeerPort di-inject.
  */
 import type { FastifyPluginAsync } from "fastify";
+import { queryEconomicCalendarFromDb } from "@repo/database";
 import {
   createHttpSentimentPeer,
   isFutureEconomicEvent,
+  type EconomicCalendarRaw,
   type FinancialClient,
   type SentimentPeerPort,
 } from "@repo/financial-clients";
@@ -30,7 +32,18 @@ const calendarRoutes: FastifyPluginAsync<{
   const sentimentPeer = injectedPeer ?? createHttpSentimentPeer();
 
   fastify.get("/api/v1/calendar/upcoming", async () => {
-    const events = await client.fetchEconomicCalendar();
+    let events: EconomicCalendarRaw[] = [];
+    try {
+      const dbEvents = await queryEconomicCalendarFromDb();
+      if (dbEvents.length > 0) {
+        events = dbEvents;
+      }
+    } catch {
+      // Fallback ke CSV repository bila koneksi DB sementara tidak tersedia.
+    }
+    if (events.length === 0) {
+      events = await client.fetchEconomicCalendar();
+    }
 
     if (events.length === 0) {
       return {

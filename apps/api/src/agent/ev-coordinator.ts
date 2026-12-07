@@ -113,8 +113,6 @@ export async function computeAndOptionallyPersistEvDecision(
   const [
     candles15mWin,
     candles1hWin,
-    mlPred,
-    mlSig,
     eventForecastBundle,
     calendar,
     cot,
@@ -122,8 +120,6 @@ export async function computeAndOptionallyPersistEvDecision(
   ] = await Promise.all([
     getCandles("15m", 120, undefined, { db: candlePort }).catch(() => null),
     getCandles("1h", 120, undefined, { db: candlePort }).catch(() => null),
-    sentimentPeer.getPrediction({ timeoutMs: 5000 }).catch(() => null),
-    sentimentPeer.getSignificance({ timeoutMs: 5000 }).catch(() => null),
     sentimentPeer.getEventForecasts({ timeoutMs: 5000 }).catch(() => null),
     ctx.financialClient.fetchEconomicCalendar(40).catch(() => []),
     ctx.financialClient.fetchLatestCOTReport().catch(() => null),
@@ -188,17 +184,6 @@ export async function computeAndOptionallyPersistEvDecision(
       ? scoredNews.reduce((sum, r) => sum + (r.sentimentScore ?? 0), 0) / scoredNews.length
       : null;
 
-  const sigPayload = (mlSig as { hit_ratio_sig?: number } | null) ?? null;
-  const predPayload = mlPred as
-    | {
-        status?: string;
-        predicted_return_pct?: number;
-        threshold_pct?: number;
-        confidence_pct?: number;
-        sentiment_adds_value?: boolean;
-      }
-    | null;
-
   const primaryUpForecast =
     (eventForecastBundle?.status === "ok"
       ? eventForecastBundle.forecasts?.find((f) =>
@@ -232,6 +217,8 @@ export async function computeAndOptionallyPersistEvDecision(
             : Math.max(primaryUpForecast.prob_above_previous, primaryUpForecast.prob_below_previous),
         probBullishPct: primaryUpForecast.xau_impact.prob_bullish_pct ?? null,
         volatilityRegime: primaryUpForecast.xau_impact.volatility_regime ?? null,
+        directionAlignment: primaryUpForecast.xau_impact.direction_alignment ?? null,
+        macroTheoryBias: primaryUpForecast.xau_impact.macro_theory_bias ?? null,
         edgeStatus: primaryUpForecast.oos_evaluation.edge_status,
         predictedSummary:
           primaryUpForecast.event_code === "fomc"
@@ -244,16 +231,6 @@ export async function computeAndOptionallyPersistEvDecision(
     candles15m: toOhlcvRows(candles15m),
     candles1h: toOhlcvRows(candles1h),
     livePrice,
-    mlPrediction: predPayload
-      ? {
-          status: predPayload.status ?? "ok",
-          predicted_return_pct: predPayload.predicted_return_pct ?? null,
-          threshold_pct: predPayload.threshold_pct ?? null,
-          confidence_pct: predPayload.confidence_pct ?? null,
-          sentiment_adds_value: predPayload.sentiment_adds_value ?? null,
-          hit_ratio_sig: sigPayload?.hit_ratio_sig ?? null,
-        }
-      : null,
     newsSummary: {
       avgSentimentScore,
       articleCount: recentNewsRows.length,

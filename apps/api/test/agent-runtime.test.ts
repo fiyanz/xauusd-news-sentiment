@@ -176,7 +176,8 @@ describe("Agent Skills & Memory", () => {
 describe("Tool Registry & Deriv Demo Guardrails", () => {
   it("mengkonversi Zod schema tool menjadi OpenAI JSON Schema", () => {
     const tools = createAgentTools();
-    expect(tools.length).toBe(18);
+    expect(tools.length).toBe(17);
+    expect(tools.some((t) => t.name === "get_ml_prediction_and_significance")).toBe(false);
     const snap = tools.find((t) => t.name === "get_live_market_snapshot")!;
     const schema = zodToJsonSchema(snap.parameters);
     expect(schema.type).toBe("object");
