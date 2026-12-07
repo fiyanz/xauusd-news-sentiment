@@ -971,6 +971,17 @@ def enrich_economic_calendar(
 
     df_enriched = pd.DataFrame(enriched_records)
     df_enriched.to_csv(output_path, index=False)
+    try:
+        from src.db import upsert_economic_calendar_df
+
+        db_cal = upsert_economic_calendar_df(df_enriched)
+        if db_cal.get("releases", 0) > 0:
+            print(
+                f"[DB] Upserted calendar ke PostgreSQL: {db_cal['releases']} releases, "
+                f"{db_cal['revisions']} revisions."
+            )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal sinkron kalender ke PostgreSQL: {exc}")
 
     n_real = int((~df_enriched["is_simulated"]).sum())
     print(

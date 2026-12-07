@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 import json
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -197,14 +198,46 @@ def significance():
     )
 
 
+def _load_event_forecasts_with_db_fallback() -> tuple[dict | None, str | None]:
+    try:
+        with open(_EVENT_FORECASTS_PATH, "r", encoding="utf-8") as f:
+            return json.load(f), None
+    except (FileNotFoundError, OSError, json.JSONDecodeError) as exc:
+        try:
+            from src.db import load_latest_event_forecasts_payload
+
+            db_payload = load_latest_event_forecasts_payload()
+            if db_payload:
+                return db_payload, None
+        except Exception:  # noqa: BLE001
+            pass
+        if isinstance(exc, FileNotFoundError):
+            return None, "upcoming_event_forecasts.json belum ada; jalankan event forecaster terlebih dahulu."
+        return None, f"gagal membaca proyeksi event: {exc}"
+
+
 @app.get("/events/forecasts")
 def event_forecasts():
     """Kembalikan proyeksi event makro mendatang + skenario XAU/USD."""
-    return _read_json_or_503(
-        _EVENT_FORECASTS_PATH,
-        "upcoming_event_forecasts.json belum ada; jalankan event forecaster terlebih dahulu.",
-        "gagal membaca proyeksi event",
-    )
+    payload, err = _load_event_forecasts_with_db_fallback()
+    if payload is None:
+        return JSONResponse({"status": "unavailable", "reason": err}, status_code=503)
+    return JSONResponse(payload)
+
+
+@app.get("/events/forecasts/history")
+def event_forecasts_history(event_code: str | None = None, limit: int = 50):
+    """Kembalikan histori append-only prediksi Event Forecaster dari PostgreSQL."""
+    try:
+        from src.db import load_event_forecast_history
+
+        rows = load_event_forecast_history(event_code=event_code, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(
+            {"status": "unavailable", "reason": f"gagal membaca histori prediksi: {exc}"},
+            status_code=503,
+        )
+    return JSONResponse({"status": "ok", "count": len(rows), "records": rows})
 
 
 @app.get("/events/forecasts/{event_code}")
@@ -213,17 +246,10 @@ def event_forecast_by_code(event_code: str):
     code = event_code.strip().lower()
     if code == "core_pce":
         code = "pce"
-    try:
-        with open(_EVENT_FORECASTS_PATH, "r", encoding="utf-8") as f:
-            payload = json.load(f)
-    except FileNotFoundError:
+    payload, err = _load_event_forecasts_with_db_fallback()
+    if payload is None:
         return JSONResponse(
-            {"status": "unavailable", "reason": "upcoming_event_forecasts.json belum tersedia."},
-            status_code=503,
-        )
-    except (OSError, json.JSONDecodeError) as exc:
-        return JSONResponse(
-            {"status": "unavailable", "reason": f"gagal membaca proyeksi event: {exc}"},
+            {"status": "unavailable", "reason": err or "upcoming_event_forecasts.json belum tersedia."},
             status_code=503,
         )
 
@@ -296,19 +322,49 @@ def refresh_event_forecasts(fast: bool = False):
     """Jalankan ulang Pre-Event Forecaster + Direct XAU/USD Impact secara sinkron."""
     if not _sync_lock.acquire(blocking=False):
         return JSONResponse({"status": "busy", "reason": "Sync lain sedang berjalan."}, status_code=409)
+    started_mono = time.monotonic()
+    run_id = None
+    try:
+        from src.db import start_pipeline_run
+
+        run_id = start_pipeline_run("event_forecast_refresh", trigger_source="api")
+    except Exception:  # noqa: BLE001
+        run_id = None
+    status_val = "failed"
+    err_msg = None
+    summary_data = None
     try:
         from src.acquire.news import load_config
         from src.models.dl_event_forecaster import refresh_event_forecasts_from_config
 
         cfg = load_config()
         res = refresh_event_forecasts_from_config(fast=fast, cfg=cfg)
+        status_val = "success" if res.get("status") == "ok" else "partial"
+        summary_data = {
+            "fast": fast,
+            "forecast_count": len(res.get("forecasts") or []),
+            "inference_mode": res.get("inference_mode"),
+        }
         return JSONResponse(res)
     except Exception as exc:  # noqa: BLE001
+        err_msg = f"{type(exc).__name__}: {exc}"
         return JSONResponse(
-            {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"},
+            {"status": "unavailable", "reason": err_msg},
             status_code=503,
         )
     finally:
+        try:
+            from src.db import finish_pipeline_run
+
+            finish_pipeline_run(
+                run_id,
+                status_val,
+                duration_ms=int((time.monotonic() - started_mono) * 1000),
+                summary=summary_data,
+                error_message=err_msg,
+            )
+        except Exception:  # noqa: BLE001
+            pass
         _sync_lock.release()
 
 

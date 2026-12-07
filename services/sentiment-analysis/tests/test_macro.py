@@ -120,3 +120,49 @@ def test_monthly_macro_indicators_exist_and_pit_safe():
     obs_dt = pd.to_datetime(df["obs_month"], utc=True)
     avail_dt = pd.to_datetime(df["available_utc"], utc=True)
     assert (avail_dt - obs_dt >= pd.Timedelta(days=27)).all()
+
+
+def test_offline_yf_fallback_preserves_cached_and_existing_series(tmp_path: Path, monkeypatch):
+    """Saat yfinance gagal (offline/sandbox), cache & CSV lama tidak boleh tertimpa NaN."""
+    dates = pd.bdate_range("2023-11-27", "2024-02-01")
+    fake_zq = pd.DataFrame({"Close": np.linspace(94.6, 95.8, len(dates))}, index=dates)
+    monkeypatch.setattr("src.acquire.macro.yf.download", lambda *args, **kwargs: fake_zq)
+
+    out_file = str(tmp_path / "macro_ctx.csv")
+    cache_dir = tmp_path / "yf_cache"
+    first = fetch_and_align_macro_data(
+        tickers={"zq": "ZQ=F"},
+        start_date="2024-01-01",
+        end_date="2024-01-31",
+        output_path=out_file,
+        lag_days=1,
+        cache_dir=cache_dir,
+    )
+    assert first["zq_close"].isna().sum() == 0
+
+    # Sekarang simulasi offline total -> yf.download mengembalikan DataFrame kosong
+    monkeypatch.setattr("src.acquire.macro.yf.download", lambda *args, **kwargs: pd.DataFrame())
+    second = fetch_and_align_macro_data(
+        tickers={"zq": "ZQ=F"},
+        start_date="2024-01-01",
+        end_date="2024-01-31",
+        output_path=out_file,
+        lag_days=1,
+        cache_dir=cache_dir,
+    )
+    assert second["zq_close"].isna().sum() == 0
+    assert np.allclose(first["zq_close"].to_numpy(), second["zq_close"].to_numpy())
+
+    # Hapus cache disk: baris 1..N masih harus mempertahankan data dari existing CSV output_path
+    # (baris 0 bernilai NaN karena existing CSV tidak menyimpan pre-buffer sebelum start_date)
+    (cache_dir / "yf_zq.csv").unlink()
+    third = fetch_and_align_macro_data(
+        tickers={"zq": "ZQ=F"},
+        start_date="2024-01-01",
+        end_date="2024-01-31",
+        output_path=out_file,
+        lag_days=1,
+        cache_dir=cache_dir,
+    )
+    assert third["zq_close"].iloc[1:].isna().sum() == 0
+    assert np.allclose(first["zq_close"].iloc[1:].to_numpy(), third["zq_close"].iloc[1:].to_numpy())

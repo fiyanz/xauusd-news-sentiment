@@ -45,7 +45,7 @@ from src.acquire.calendar import (  # noqa: E402
     write_calendar_provenance,
 )
 from src.acquire.news import DEFAULT_RSS_FEEDS, fetch_feed_articles, load_config  # noqa: E402
-from src.models.predict import refresh_prediction_from_rss  # noqa: E402
+from src.models.dl_event_forecaster import refresh_event_forecasts_from_config  # noqa: E402
 from src.pipeline.sync import run_full_sync  # noqa: E402
 
 CALENDAR_POST_RELEASE_COOLDOWN_S = 900  # 15 menit cooldown bila rilis BLS/FRED belum keluar
@@ -200,10 +200,10 @@ def _should_trigger(fresh: list[str], state: dict, min_new: int, max_idle_second
 
 
 def _has_existing_model(
-    model_path: str = MODEL_BUNDLE_PATH,
-    features_path: str = FEATURES_PARQUET_PATH,
+    macro_ckpt_path: str = "models/dl_macro_forecaster.pt",
+    xau_ckpt_path: str = "models/dl_xau_response.pt",
 ) -> bool:
-    return os.path.exists(model_path) and os.path.exists(features_path)
+    return os.path.exists(macro_ckpt_path) and os.path.exists(xau_ckpt_path)
 
 
 def execute_watcher_trigger(
@@ -215,14 +215,22 @@ def execute_watcher_trigger(
     write_prediction: bool = True,
     feeds: dict[str, str] | None = None,
 ) -> dict:
-    """Jalankan fast inference (jika model ada & bukan idle fallback) atau full sync."""
+    """Jalankan inferensi cepat checkpoint Event Forecaster atau full sync saat idle."""
     use_fast = fast_predict and not is_idle_fallback and _has_existing_model()
     if use_fast:
-        pred = refresh_prediction_from_rss(feeds=feeds, write_prediction=write_prediction)
-        return {"mode": "fast_predict", "prediction": pred}
+        ef = refresh_event_forecasts_from_config(fast=True)
+        return {
+            "mode": "fast_predict",
+            "event_forecasts": ef,
+            "prediction": {"status": (ef or {}).get("status", "ok")},
+        }
     result = run_full_sync(write_prediction=write_prediction)
-    pred = (result or {}).get("prediction") or {}
-    return {"mode": "full_sync", "prediction": pred}
+    ef = (result or {}).get("event_forecasts") or {}
+    return {
+        "mode": "full_sync",
+        "event_forecasts": ef,
+        "prediction": (result or {}).get("prediction") or {"status": ef.get("status", "ok")},
+    }
 
 
 def run_news_watcher_loop(

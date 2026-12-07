@@ -128,13 +128,13 @@ def test_execute_watcher_trigger_uses_fast_when_model_exists(monkeypatch):
     monkeypatch.setattr(nw, "_has_existing_model", lambda: True)
     monkeypatch.setattr(
         nw,
-        "refresh_prediction_from_rss",
-        lambda **kw: calls.append(("fast", kw)) or {"status": "success", "signal": "NEUTRAL"},
+        "refresh_event_forecasts_from_config",
+        lambda **kw: calls.append(("fast", kw)) or {"status": "ok", "forecasts": []},
     )
     monkeypatch.setattr(
         nw,
         "run_full_sync",
-        lambda **kw: calls.append(("full", kw)) or {"prediction": {"status": "success"}},
+        lambda **kw: calls.append(("full", kw)) or {"event_forecasts": {"status": "ok"}},
     )
 
     res_fast = nw.execute_watcher_trigger(fresh_count=2, min_new=1, fast_predict=True, is_idle_fallback=False)

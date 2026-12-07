@@ -548,6 +548,14 @@ def sync_forecast_archive(
     _write_jsonl(xau_jsonl_path, xau_rows)
     _write_csv(xau_csv_path, xau_rows, XAU_ARCHIVE_COLUMNS)
 
+    try:
+        from src.db import is_db_configured, sync_forecast_archive_to_db
+
+        if is_db_configured() and str(archive_dir) == DEFAULT_ARCHIVE_DIR:
+            sync_forecast_archive_to_db(macro_rows, xau_rows)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal sinkron forecast_archive ke PostgreSQL: {exc}")
+
     return {
         "archive_dir": str(base_dir),
         "macro_csv": str(macro_csv_path),
@@ -588,6 +596,19 @@ def _filter_archive_rows(
         ds = "macro"
         columns = MACRO_ARCHIVE_COLUMNS
         jsonl_path = Path(archive_dir) / "macro_pred_vs_actual.jsonl"
+
+    if str(archive_dir) == DEFAULT_ARCHIVE_DIR:
+        try:
+            from src.db import is_db_configured, load_archive_rows_from_db
+
+            if is_db_configured():
+                db_rows = load_archive_rows_from_db(
+                    dataset=ds, source=source, event_code=event_code
+                )
+                if db_rows:
+                    return db_rows, columns
+        except Exception as exc:  # noqa: BLE001
+            print(f"[DB] Fallback ke JSONL untuk load archive ({ds}): {exc}")
 
     rows = list(_read_jsonl_by_id(jsonl_path, columns).values())
     rows = _sort_records(rows)

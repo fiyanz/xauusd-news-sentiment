@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from scipy.stats import binomtest, spearmanr
 
 from src.models.dl_architectures import (
@@ -59,6 +60,13 @@ FOMC_CLASSES = ("cut", "hold", "hike")
 EVENT_TO_ID = {"nfp": 0, "cpi": 1, "pce": 2, "fomc": 3}
 CV_SEEDS: tuple[int, ...] = (42,)
 PROD_SEEDS: tuple[int, ...] = (42, 102, 202)
+
+FOMC_HIDDEN_DIM = 12
+FOMC_DROPOUT = 0.45
+FOMC_WEIGHT_DECAY = 1.2e-1
+FOMC_LABEL_SMOOTHING = 0.14
+FOMC_LR = 2.0e-3
+FOMC_PATIENCE = 10
 
 XAU_CTX_COLS = [
     "surprise_z",
@@ -389,12 +397,20 @@ def _train_fomc_macro_net(
     tr_end = n - val_n if val_n > 0 else n
 
     scaler, [(s_tr, c_tr)] = _fit_transform_seq_ctx(X_seq_tr[:tr_end], X_ctx_tr[:tr_end])
-    criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
+    cls_counts = np.bincount(y_int[:tr_end], minlength=3).astype(np.float64)
+    raw_w = np.sqrt(max(len(y_int[:tr_end]), 1) / np.maximum(3.0 * cls_counts, 1.0))
+    raw_w = np.clip(raw_w, 0.65, 2.2)
+    raw_w = raw_w / np.mean(raw_w)
+    train_criterion = nn.CrossEntropyLoss(
+        weight=torch.tensor(raw_w, dtype=torch.float32),
+        label_smoothing=FOMC_LABEL_SMOOTHING,
+    )
+    val_criterion = nn.CrossEntropyLoss(label_smoothing=FOMC_LABEL_SMOOTHING)
 
     t_str = torch.from_numpy(s_tr.copy())
     t_ctr = torch.from_numpy(c_tr.copy())
     t_ytr = torch.from_numpy(y_int[:tr_end].copy())
-    batch_size = len(t_str)
+    batch_size = min(32, len(t_str))
 
     if val_n > 0:
         s_va, c_va = _apply_seq_ctx_scaler(scaler, X_seq_tr[tr_end:], X_ctx_tr[tr_end:])
@@ -414,24 +430,27 @@ def _train_fomc_macro_net(
             seq_dim=X_seq_tr.shape[-1],
             ctx_dim=X_ctx_tr.shape[-1],
             out_dim=3,
-            hidden_dim=32,
-            dropout=0.25,
+            hidden_dim=FOMC_HIDDEN_DIM,
+            dropout=FOMC_DROPOUT,
             is_quantile=False,
         )
-        opt = torch.optim.AdamW(model.parameters(), lr=3.5e-3, weight_decay=2e-2)
+        opt = torch.optim.AdamW(model.parameters(), lr=FOMC_LR, weight_decay=FOMC_WEIGHT_DECAY)
         sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
 
         best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
         best_val = float("inf")
         best_epoch = 1
+        no_improve = 0
         ep_hist: list[dict[str, Any]] = []
         for ep in range(1, epochs + 1):
             model.train()
             ep_losses: list[float] = []
             for idx_b in _iter_minibatches(len(t_str), batch_size):
                 opt.zero_grad(set_to_none=True)
-                logits = model(t_str[idx_b], t_ctr[idx_b], None)
-                loss = criterion(logits, t_ytr[idx_b])
+                seq_b = t_str[idx_b] + 0.08 * torch.randn_like(t_str[idx_b])
+                ctx_b = t_ctr[idx_b] + 0.10 * torch.randn_like(t_ctr[idx_b])
+                logits = model(seq_b, ctx_b, None)
+                loss = train_criterion(logits, t_ytr[idx_b])
                 if not torch.isfinite(loss):
                     continue
                 loss.backward()
@@ -445,13 +464,18 @@ def _train_fomc_macro_net(
             if t_sva is not None:
                 model.eval()
                 with torch.no_grad():
-                    vloss = float(criterion(model(t_sva, t_cva, None), t_yva).item())
+                    vloss = float(val_criterion(model(t_sva, t_cva, None), t_yva).item())
                     val_loss = vloss
-                    if math.isfinite(vloss) and vloss < best_val:
+                    if math.isfinite(vloss) and vloss < best_val - 1e-4:
                         best_val = vloss
                         best_epoch = ep
                         best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+                        no_improve = 0
+                    else:
+                        no_improve += 1
             ep_hist.append({"epoch": ep, "train_loss": tr_loss, "val_loss": val_loss})
+            if t_sva is not None and no_improve >= FOMC_PATIENCE:
+                break
 
         if t_sva is not None:
             model.load_state_dict(best_state)
@@ -460,10 +484,31 @@ def _train_fomc_macro_net(
         seed_histories.append(ep_hist)
         best_epochs.append(best_epoch)
 
+    # Validation temperature scaling untuk mengkalibrasi probabilitas ensemble FOMC
+    temperature = 1.0
+    if t_sva is not None and t_yva is not None and len(models) > 0:
+        with torch.no_grad():
+            mean_logits = torch.stack([m(t_sva, t_cva, None) for m in models], dim=0).mean(dim=0)
+        best_nll = float("inf")
+        for cand_t in np.linspace(0.6, 2.5, 26):
+            nll = float(F.cross_entropy(mean_logits / float(cand_t), t_yva).item())
+            if math.isfinite(nll) and nll < best_nll:
+                best_nll = nll
+                temperature = float(cand_t)
+
+    max_ep_ran = max((len(h) for h in seed_histories), default=0)
     avg_history: list[dict[str, Any]] = []
-    for ei in range(epochs):
-        tr_vals = [h[ei]["train_loss"] for h in seed_histories if h[ei]["train_loss"] is not None]
-        va_vals = [h[ei]["val_loss"] for h in seed_histories if h[ei]["val_loss"] is not None]
+    for ei in range(max_ep_ran):
+        tr_vals: list[float] = []
+        va_vals: list[float] = []
+        for h in seed_histories:
+            if not h:
+                continue
+            entry = h[ei] if ei < len(h) else h[-1]
+            if entry.get("train_loss") is not None:
+                tr_vals.append(float(entry["train_loss"]))
+            if entry.get("val_loss") is not None:
+                va_vals.append(float(entry["val_loss"]))
         avg_history.append(
             {
                 "epoch": ei + 1,
@@ -472,10 +517,14 @@ def _train_fomc_macro_net(
             }
         )
 
-    va_summary = [e["val_loss"] for e in avg_history if e["val_loss"] is not None]
+    va_entries = [e for e in avg_history if e["val_loss"] is not None]
+    best_avg = min(va_entries, key=lambda e: float(e["val_loss"])) if va_entries else None
     hist_info = {
-        "best_epoch": int(round(float(np.mean(best_epochs)))) if best_epochs else 1,
-        "best_val_loss": min(va_summary) if va_summary else None,
+        "best_epoch": int(best_avg["epoch"]) if best_avg is not None else (int(round(float(np.mean(best_epochs)))) if best_epochs else 1),
+        "best_val_loss": best_avg["val_loss"] if best_avg is not None else None,
+        "temperature": round(temperature, 4),
+        "hidden_dim": FOMC_HIDDEN_DIM,
+        "dropout": FOMC_DROPOUT,
         "epochs": avg_history,
     }
     return models, scaler, hist_info
@@ -486,15 +535,17 @@ def _predict_fomc_macro_net(
     scaler: dict[str, np.ndarray],
     X_seq: np.ndarray,
     X_ctx: np.ndarray,
+    temperature: float = 1.0,
 ) -> np.ndarray:
     models = model_or_models if isinstance(model_or_models, list) else [model_or_models]
     s, c = _apply_seq_ctx_scaler(scaler, X_seq, X_ctx)
     ts, tc = torch.from_numpy(s.copy()), torch.from_numpy(c.copy())
+    temp = max(float(temperature), 0.1)
     prob_list: list[np.ndarray] = []
     with torch.no_grad():
         for m in models:
             m.eval()
-            logits = m(ts, tc, None)
+            logits = m(ts, tc, None) / temp
             prob_list.append(torch.softmax(logits, dim=-1).cpu().numpy())
     probs = np.mean(prob_list, axis=0)
     return probs / np.maximum(probs.sum(axis=1, keepdims=True), 1e-9)
@@ -764,10 +815,16 @@ def _evaluate_stage1_fomc_dl(
                 }
             )
         for bb in BACKBONES:
-            m, sc, _ = _train_fomc_macro_net(
+            m, sc, hinfo = _train_fomc_macro_net(
                 bb, X_seq_all[:tr_end], X_ctx_all[:tr_end], y_cls_all[:tr_end], epochs=34, seeds=CV_SEEDS
             )
-            probs = _predict_fomc_macro_net(m, sc, X_seq_all[tr_end:te_end], X_ctx_all[tr_end:te_end])
+            probs = _predict_fomc_macro_net(
+                m,
+                sc,
+                X_seq_all[tr_end:te_end],
+                X_ctx_all[tr_end:te_end],
+                temperature=float(hinfo.get("temperature", 1.0)),
+            )
             oos_probs[bb].append(probs)
 
     y_idx = np.array([FOMC_CLASSES.index(c) for c in oos_y], dtype=int)
@@ -888,6 +945,9 @@ def _evaluate_stage1_fomc_dl(
         "model": prod_models[0],
         "models": prod_models,
         "scaler": prod_scaler,
+        "temperature": float(prod_hist.get("temperature", 1.0)),
+        "hidden_dim": int(prod_hist.get("hidden_dim", FOMC_HIDDEN_DIM)),
+        "dropout": float(prod_hist.get("dropout", FOMC_DROPOUT)),
         "ctx_cols": seq_bundle["ctx_cols"],
         "seq_bundle": seq_bundle,
         "full_oos_records": oos_history,
@@ -1515,20 +1575,24 @@ def _infer_stage2_xau_dl(
     r_all = r_bps_all * scale_to_pips
 
     typ_rng_bps = float(np.median(r_bps_all)) if len(r_bps_all) > 0 else 45.0
-    rng_p33_bps = float(np.percentile(r_bps_all, 33)) if len(r_bps_all) >= 6 else typ_rng_bps * 0.8
-    rng_p67_bps = float(np.percentile(r_bps_all, 67)) if len(r_bps_all) >= 6 else typ_rng_bps * 1.25
+    global_r_bps = hist_df["xau_release_range_bps"].dropna().to_numpy(dtype=float)
+    if len(global_r_bps) >= 12:
+        rng_p33_bps = float(np.percentile(global_r_bps, 33))
+        rng_p67_bps = float(np.percentile(global_r_bps, 67))
+        vol_scope = "cross_event"
+    else:
+        rng_p33_bps = float(np.percentile(r_bps_all, 33)) if len(r_bps_all) >= 6 else typ_rng_bps * 0.8
+        rng_p67_bps = float(np.percentile(r_bps_all, 67)) if len(r_bps_all) >= 6 else typ_rng_bps * 1.25
+        vol_scope = "per_event"
     typ_rng = typ_rng_bps * scale_to_pips
 
     valid_stds = sub_hist["roll_std_12"].dropna()
     latest_std = float(valid_stds.iloc[-1]) if len(valid_stds) > 0 and float(valid_stds.iloc[-1]) > 1e-6 else float(sub_hist["target_value"].std() or 1.0)
 
     if code == "fomc":
-        z_pred = float(stage1_entry["predicted_p50"]) / 25.0
         uncert = float(stage1_entry["predicted_p90"] - stage1_entry["predicted_p10"]) / 25.0
     else:
-        z_pred = (float(stage1_entry["predicted_p50"]) - float(stage1_entry["previous_value"])) / max(latest_std, 1e-6)
         uncert = (float(stage1_entry["predicted_p90"]) - float(stage1_entry["predicted_p10"])) / max(latest_std, 1e-6)
-    z_pred = float(np.clip(z_pred, -3.5, 3.5))
 
     up_seq = build_xau_market_sequences(up_row_df, daily_mkt_df, seq_len=15)["mkt_seq"]
     base_ctx = _build_xau_ctx_matrix(up_row_df)
@@ -1537,7 +1601,7 @@ def _infer_stage2_xau_dl(
     bps_scale = float(xau_dl_bundle.get("bps_scale") or xau_dl_bundle["pips_scale"])
     cqr_bps = float(xau_dl_bundle.get("cqr_margin_bps", 0.0))
 
-    def _run_counterfactual(z_val: float) -> tuple[np.ndarray, float, np.ndarray, float]:
+    def _run_counterfactual(z_val: float) -> tuple[np.ndarray, float]:
         ctx_cf = base_ctx.copy()
         ctx_cf[0, 0] = float(np.clip(z_val, -4.0, 4.0))
         ctx_cf[0, 1] = abs(ctx_cf[0, 0])
@@ -1551,41 +1615,100 @@ def _infer_stage2_xau_dl(
             ev_ids,
             cqr_margin_bps=cqr_bps,
         )
-        return bq[0] * scale_to_pips, float(rbps[0]) * scale_to_pips, bq[0], float(rbps[0])
+        return bq[0] * scale_to_pips, float(rbps[0]) * scale_to_pips
 
-    q_base, rng_base, bps_base, rng_bps_base = _run_counterfactual(z_pred)
-    q_hawk, rng_hawk, _, _ = _run_counterfactual(1.25)
-    q_in, rng_in, _, _ = _run_counterfactual(0.0)
-    q_dov, rng_dov, _, _ = _run_counterfactual(-1.25)
+    q_hawk, rng_hawk = _run_counterfactual(1.0)
+    q_in, rng_in = _run_counterfactual(0.0)
+    q_dov, rng_dov = _run_counterfactual(-1.0)
 
-    p10_b, p25_b, p50_b, p75_b, p90_b = [round(float(x), 1) for x in q_base]
-    beta_dl = round((float(q_hawk[2]) - float(q_dov[2])) / 2.5, 1)
-    vol_regime = "TINGGI" if rng_bps_base >= rng_p67_bps else ("RENDAH" if rng_bps_base <= rng_p33_bps else "NORMAL")
-    bias_thresh = max(8.0, round(spot_h1 * 0.0003 * 10.0, 1))
+    beta_dl = round((float(q_hawk[2]) - float(q_dov[2])) / 2.0, 1)
+    bias_thresh = max(8.0, round(typ_rng * 0.04, 1))
 
     if code == "fomc":
         probs = stage1_entry.get("fomc_probabilities") or {"cut": 0.1, "hold": 0.8, "hike": 0.1}
+        raw_h = max(0.0, float(probs.get("hike", 0.1)))
+        raw_i = max(0.0, float(probs.get("hold", 0.8)))
+        raw_d = max(0.0, float(probs.get("cut", 0.1)))
+        tot_p = max(raw_h + raw_i + raw_d, 1e-9)
+        p_hawk, p_in, p_dov = raw_h / tot_p, raw_i / tot_p, raw_d / tot_p
         st_hawk = _empirical_bucket_stats(y_all[sub_hist["target_class"] == "hike"], r_all[sub_hist["target_class"] == "hike"], -1, typ_rng)
         st_in = _empirical_bucket_stats(y_all[sub_hist["target_class"] == "hold"], r_all[sub_hist["target_class"] == "hold"], 0, typ_rng)
         st_dov = _empirical_bucket_stats(y_all[sub_hist["target_class"] == "cut"], r_all[sub_hist["target_class"] == "cut"], 1, typ_rng)
-        sc_defs = [
-            ("hawkish", "Hawkish (Hike >= +25 bps)", "FOMC menaikkan suku bunga (>= +25 bps)", round(float(probs["hike"]) * 100.0, 1), st_hawk, q_hawk, rng_hawk),
-            ("inline", "Sesuai Proyeksi (Hold 0 bps)", "FOMC menahan suku bunga (Hold)", round(float(probs["hold"]) * 100.0, 1), st_in, q_in, rng_in),
-            ("dovish", "Dovish (Cut <= -25 bps)", "FOMC memangkas suku bunga (<= -25 bps)", round(float(probs["cut"]) * 100.0, 1), st_dov, q_dov, rng_dov),
-        ]
     else:
-        p25, p75 = float(stage1_entry["predicted_p25"]), float(stage1_entry["predicted_p75"])
+        q_s1 = (
+            float(stage1_entry["predicted_p10"]),
+            float(stage1_entry["predicted_p25"]),
+            float(stage1_entry["predicted_p50"]),
+            float(stage1_entry["predicted_p75"]),
+            float(stage1_entry["predicted_p90"]),
+        )
+        prev_val = float(stage1_entry["previous_value"])
+        inline_band = max(0.25 * latest_std, 1e-6)
+        raw_hawk = _estimate_prob_above_threshold(q_s1, prev_val + inline_band)
+        raw_dov = 1.0 - _estimate_prob_above_threshold(q_s1, prev_val - inline_band)
+        raw_in = max(0.05, 1.0 - raw_hawk - raw_dov)
+        c_h = float(np.clip(raw_hawk, 0.05, 0.90))
+        c_d = float(np.clip(raw_dov, 0.05, 0.90))
+        c_i = float(np.clip(raw_in, 0.05, 0.90))
+        tot_p = c_h + c_i + c_d
+        p_hawk, p_in, p_dov = c_h / tot_p, c_i / tot_p, c_d / tot_p
         st_hawk = _empirical_bucket_stats(y_all[z_all > 0.67], r_all[z_all > 0.67], -1, typ_rng)
         st_in = _empirical_bucket_stats(y_all[np.abs(z_all) <= 0.67], r_all[np.abs(z_all) <= 0.67], 0, typ_rng)
         st_dov = _empirical_bucket_stats(y_all[z_all < -0.67], r_all[z_all < -0.67], 1, typ_rng)
+
+    # Agregasi probabilistik persis Stage 1 -> Stage 2 agar ringkasan konsisten dengan 3 skenario
+    q_base = p_hawk * q_hawk + p_in * q_in + p_dov * q_dov
+    rng_base = float(p_hawk * rng_hawk + p_in * rng_in + p_dov * rng_dov)
+    bps_base = q_base / scale_to_pips
+    rng_bps_base = rng_base / scale_to_pips
+
+    p10_b, p25_b, p50_b, p75_b, p90_b = [round(float(x), 1) for x in q_base]
+    vol_regime = "TINGGI" if rng_bps_base >= rng_p67_bps else ("RENDAH" if rng_bps_base <= rng_p33_bps else "NORMAL")
+
+    # Referensi Arah Teori Makro berdampingan (tanpa menimpa akurasi empiris model DL)
+    eff_mag = max(abs(beta_dl), typ_rng * 0.08, 12.0)
+    theory_hawk = -eff_mag
+    theory_in = 0.0
+    theory_dov = eff_mag
+    macro_theory_p50 = round(float(p_hawk * theory_hawk + p_in * theory_in + p_dov * theory_dov), 1)
+    macro_theory_bias = _bias_from_pips_p50(macro_theory_p50, threshold=bias_thresh)
+    if beta_dl <= 0.0:
+        direction_alignment = "ALIGNED"
+        alignment_explanation = (
+            "Arah teori makro dan pola empiris model AI sepakat: kejutan data lebih tinggi/hawkish "
+            "cenderung menekan XAU/USD, sedangkan data lebih rendah/dovish cenderung mendorong XAU/USD."
+        )
+    else:
+        direction_alignment = "DIVERGENT_PRICED_IN"
+        alignment_explanation = (
+            f"Secara teori makro, hasil hawkish cenderung menekan emas; namun secara empiris historis ({code.upper()}), "
+            "emas sering bereaksi berlawanan karena ekspektasi pasar sudah terserap sebelum rilis (efek priced-in) "
+            "atau dipengaruhi pernyataan lanjutan."
+        )
+
+    prob_hawk_pct = round(p_hawk * 100.0, 1)
+    prob_in_pct = round(p_in * 100.0, 1)
+    prob_dov_pct = round(max(0.0, 100.0 - prob_hawk_pct - prob_in_pct), 1)
+
+    if code == "fomc":
         sc_defs = [
-            ("hawkish", f"Hawkish (> {_format_val(p75, code)})", f"Rilis di atas proyeksi P75 (> {_format_val(p75, code)})", 25.0, st_hawk, q_hawk, rng_hawk),
-            ("inline", f"Sesuai Proyeksi ({_format_val(p25, code)} – {_format_val(p75, code)})", f"Rilis di rentang P25–P75 ({_format_val(p25, code)} s.d. {_format_val(p75, code)})", 50.0, st_in, q_in, rng_in),
-            ("dovish", f"Dovish (< {_format_val(p25, code)})", f"Rilis di bawah proyeksi P25 (< {_format_val(p25, code)})", 25.0, st_dov, q_dov, rng_dov),
+            ("hawkish", "Hawkish (Hike >= +25 bps)", "FOMC menaikkan suku bunga (>= +25 bps)", prob_hawk_pct, st_hawk, q_hawk, rng_hawk, "BEARISH", round(theory_hawk, 1)),
+            ("inline", "Sesuai Proyeksi (Hold 0 bps)", "FOMC menahan suku bunga (Hold)", prob_in_pct, st_in, q_in, rng_in, "NEUTRAL", round(theory_in, 1)),
+            ("dovish", "Dovish (Cut <= -25 bps)", "FOMC memangkas suku bunga (<= -25 bps)", prob_dov_pct, st_dov, q_dov, rng_dov, "BULLISH", round(theory_dov, 1)),
+        ]
+    else:
+        prev_val = float(stage1_entry["previous_value"])
+        inline_band = max(0.25 * latest_std, 1e-6)
+        hi_cut = prev_val + inline_band
+        lo_cut = prev_val - inline_band
+        sc_defs = [
+            ("hawkish", f"Hawkish (> {_format_val(hi_cut, code)})", f"Rilis di atas periode sebelumnya ({_format_val(hi_cut, code)})", prob_hawk_pct, st_hawk, q_hawk, rng_hawk, "BEARISH", round(theory_hawk, 1)),
+            ("inline", f"Mendekati Sebelumnya ({_format_val(prev_val, code)})", f"Rilis di rentang {_format_val(lo_cut, code)} s.d. {_format_val(hi_cut, code)}", prob_in_pct, st_in, q_in, rng_in, "NEUTRAL", round(theory_in, 1)),
+            ("dovish", f"Dovish (< {_format_val(lo_cut, code)})", f"Rilis di bawah periode sebelumnya ({_format_val(lo_cut, code)})", prob_dov_pct, st_dov, q_dov, rng_dov, "BULLISH", round(theory_dov, 1)),
         ]
 
     scenarios = []
-    for key, label, cond, prob_pct, emp, q_cf, rng_cf in sc_defs:
+    for key, label, cond, prob_pct, emp, q_cf, rng_cf, th_bias, th_p50 in sc_defs:
         cf_p10, _, cf_p50, _, cf_p90 = [round(float(x), 1) for x in q_cf]
         scenarios.append(
             {
@@ -1598,6 +1721,8 @@ def _infer_stage2_xau_dl(
                 "dl_predicted_pips_p10": cf_p10,
                 "dl_predicted_pips_p90": cf_p90,
                 "dl_predicted_range_pips": round(rng_cf, 1),
+                "macro_theory_bias": th_bias,
+                "macro_theory_pips_p50": th_p50,
                 **emp,
             }
         )
@@ -1622,7 +1747,12 @@ def _infer_stage2_xau_dl(
         "predicted_release_range_usd": round(rng_base / 10.0, 2),
         "typical_release_range_pips": round(typ_rng, 1),
         "volatility_regime": vol_regime,
+        "volatility_scope": vol_scope,
         "beta_pips_per_sigma": beta_dl,
+        "macro_theory_bias": macro_theory_bias,
+        "macro_theory_pips_p50": macro_theory_p50,
+        "direction_alignment": direction_alignment,
+        "alignment_explanation": alignment_explanation,
         "scenarios": scenarios,
         "xau_oos_evaluation": xau_dl_bundle["oos_evaluation"],
     }
@@ -1663,7 +1793,13 @@ def _build_upcoming_forecast_entry(
     )
 
     if code == "fomc":
-        probs_vec = _predict_fomc_macro_net(prod_models, prod_bundle["scaler"], X_seq_up, X_ctx_up)[0]
+        probs_vec = _predict_fomc_macro_net(
+            prod_models,
+            prod_bundle["scaler"],
+            X_seq_up,
+            X_ctx_up,
+            temperature=float(prod_bundle.get("temperature", 1.0)),
+        )[0]
         probs_dict = {
             "cut": round(float(probs_vec[0]), 4),
             "hold": round(float(probs_vec[1]), 4),
@@ -1847,6 +1983,9 @@ def train_and_forecast_events_dl(
             "scaler": prod_bundle["scaler"],
             "target_scale": prod_bundle.get("target_scale"),
             "cqr_margin": prod_bundle.get("cqr_margin", 0.0),
+            "temperature": float(prod_bundle.get("temperature", 1.0)),
+            "hidden_dim": int(prod_bundle.get("hidden_dim", 32)),
+            "dropout": float(prod_bundle.get("dropout", 0.25)),
             "ctx_cols": prod_bundle["ctx_cols"],
         }
 
@@ -1906,6 +2045,12 @@ def train_and_forecast_events_dl(
     Path(eval_path).parent.mkdir(parents=True, exist_ok=True)
     with open(eval_path, "w", encoding="utf-8") as f:
         json.dump(eval_payload, f, indent=2)
+    try:
+        from src.db import record_model_evaluation
+
+        record_model_evaluation("event_walk_forward", eval_payload, model_engine="pytorch_deep_learning")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal simpan model_evaluations: {exc}")
 
     forecasts_payload = {
         "status": "ok",
@@ -1919,6 +2064,12 @@ def train_and_forecast_events_dl(
     Path(forecasts_path).parent.mkdir(parents=True, exist_ok=True)
     with open(forecasts_path, "w", encoding="utf-8") as f:
         json.dump(forecasts_payload, f, indent=2)
+    try:
+        from src.db import record_event_forecast_run
+
+        record_event_forecast_run(forecasts_payload)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal simpan event_forecast_runs: {exc}")
 
     return forecasts_payload
 
@@ -1932,6 +2083,8 @@ def _load_stage1_models_from_ckpt(
     backbone: BackboneType = ckpt_entry["backbone"]
     state_dicts = ckpt_entry.get("state_dicts") or [ckpt_entry["state_dict"]]
     out_dim = len(FOMC_CLASSES) if is_fomc else len(QUANTILES)
+    hidden_dim = int(ckpt_entry.get("hidden_dim", 32))
+    dropout = float(ckpt_entry.get("dropout", 0.25))
     models: list[MacroSequenceNet] = []
     for sd in state_dicts:
         m = MacroSequenceNet(
@@ -1939,8 +2092,8 @@ def _load_stage1_models_from_ckpt(
             seq_dim=seq_dim,
             ctx_dim=ctx_dim,
             out_dim=out_dim,
-            hidden_dim=32,
-            dropout=0.25,
+            hidden_dim=hidden_dim,
+            dropout=dropout,
             is_quantile=not is_fomc,
         )
         m.load_state_dict(sd)
@@ -2084,6 +2237,9 @@ def infer_events_from_checkpoints(
                 "scaler": ckpt_e["scaler"],
                 "target_scale": ckpt_e.get("target_scale"),
                 "cqr_margin": ckpt_e.get("cqr_margin", 0.0),
+                "temperature": float(ckpt_e.get("temperature", 1.0)),
+                "hidden_dim": int(ckpt_e.get("hidden_dim", 32)),
+                "dropout": float(ckpt_e.get("dropout", 0.25)),
                 "ctx_cols": ckpt_e["ctx_cols"],
                 "seq_bundle": seq_bundle,
             }
@@ -2143,6 +2299,12 @@ def infer_events_from_checkpoints(
     Path(forecasts_path).parent.mkdir(parents=True, exist_ok=True)
     with open(forecasts_path, "w", encoding="utf-8") as f:
         json.dump(forecasts_payload, f, indent=2)
+    try:
+        from src.db import record_event_forecast_run
+
+        record_event_forecast_run(forecasts_payload)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal simpan event_forecast_runs (fast): {exc}")
 
     return forecasts_payload
 
@@ -2191,12 +2353,14 @@ def refresh_event_forecasts_from_config(
 
 
 if __name__ == "__main__":
+    import sys
     import time
 
+    fast_mode = "--fast" in sys.argv
     t0 = time.perf_counter()
-    res = train_and_forecast_events_dl()
+    res = refresh_upcoming_event_forecasts(fast=fast_mode)
     dt = time.perf_counter() - t0
-    print(f"DL Status: {res.get('status')} | Elapsed: {dt:.1f}s | Forecasts: {len(res.get('forecasts', []))}")
+    print(f"DL Status: {res.get('status')} (mode={'fast' if fast_mode else 'train'}) | Elapsed: {dt:.1f}s | Forecasts: {len(res.get('forecasts', []))}")
     for fc in res.get("forecasts", []):
         ev = fc["oos_evaluation"]
         imp = fc["xau_impact"]
@@ -2206,6 +2370,7 @@ if __name__ == "__main__":
             f"DL1={ev['selected_model']} MAE={ev['mae_model']} vs base={ev['mae_baseline']} ({ev['mae_skill_pct']:+.1f}%) | "
             f"P50={fc['predicted_p50']} [{fc['predicted_p10']}..{fc['predicted_p90']}] {fc['unit']} | "
             f"DL2={imp['dl_model_name']} ΔXAU={imp['predicted_pips_p50']:+.1f}p [{imp['predicted_pips_p10']:+.1f}..{imp['predicted_pips_p90']:+.1f}p] "
+            f"Theory={imp.get('macro_theory_pips_p50', 0):+.1f}p ({imp.get('direction_alignment', '?')}) "
             f"Range={imp['predicted_release_range_pips']}p ({imp['volatility_regime']}) "
             f"[XAU OOS PipsMAE={xev['pips_mae']} Cov80={xev['interval_80_coverage_pct']}% RangeSkill={xev['range_skill_pct']:+.1f}% IC={xev['range_rank_ic']}]"
         )

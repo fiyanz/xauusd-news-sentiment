@@ -259,6 +259,15 @@ def acquire_news_sentiment(
     except Exception as exc:  # noqa: BLE001 - corpus is an enhancement, not a blocker
         print(f"[News] Corpus update dilewati: {type(exc).__name__}: {exc}")
 
+    try:
+        from src.db import upsert_news_articles
+
+        db_news = upsert_news_articles(articles)
+        if db_news > 0:
+            print(f"[DB] Upserted {db_news} RSS articles ke news_articles.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal sinkron berita RSS ke news_articles: {exc}")
+
     return articles
 
 

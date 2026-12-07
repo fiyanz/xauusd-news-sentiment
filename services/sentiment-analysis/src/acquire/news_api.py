@@ -128,6 +128,12 @@ def fetch_newsapi_org(
         return 0
     added = append_articles(corpus_path, collected)
     print(f"[NewsAPI.org] +{added} artikel berisi baru di korpus.")
+    try:
+        from src.db import upsert_news_articles
+
+        upsert_news_articles(collected)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal sinkron NewsAPI.org ke news_articles: {exc}")
     return added
 
 
@@ -188,6 +194,12 @@ def fetch_gnews(
         return 0
     added = append_articles(corpus_path, collected)
     print(f"[GNews] +{added} artikel berisi baru di korpus.")
+    try:
+        from src.db import upsert_news_articles
+
+        upsert_news_articles(collected)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal sinkron GNews ke news_articles: {exc}")
     return added
 
 

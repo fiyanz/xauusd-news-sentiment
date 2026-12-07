@@ -12,6 +12,7 @@ simulation status of every artifact (data, model, and reports).
 """
 
 import sys
+import time
 from pathlib import Path
 
 # Make ``src`` importable when run as a plain script from the repo root.
@@ -37,7 +38,66 @@ from src.process.bucket_harmonize import harmonize_buckets
 from src.pipeline.provenance import merge_provenance, now_str, write_provenance
 
 
-def run_full_sync(write_prediction: bool = True) -> dict:
+def run_full_sync(
+    write_prediction: bool = True,
+    *,
+    run_legacy_4h: bool = False,
+    retrain_event_dl: bool = False,
+    trigger_source: str = "cli",
+) -> dict:
+    started_mono = time.monotonic()
+    run_id: str | None = None
+    try:
+        from src.db import start_pipeline_run
+
+        run_id = start_pipeline_run("full_sync", trigger_source=trigger_source)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal memulai log pipeline_runs: {exc}")
+
+    manifest: dict | None = None
+    event_forecasts: dict | None = None
+    sync_status_val = "failed"
+    err_msg: str | None = None
+    try:
+        return _execute_full_sync(
+            write_prediction=write_prediction,
+            run_legacy_4h=run_legacy_4h,
+            retrain_event_dl=retrain_event_dl,
+            state_out=(state_out := {}),
+        )
+    except Exception as exc:
+        err_msg = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        if "manifest" in state_out:
+            manifest = state_out["manifest"]
+            event_forecasts = state_out.get("event_forecasts")
+            sync_status_val = "success" if (event_forecasts or {}).get("status") != "unavailable" else "partial"
+        try:
+            from src.db import finish_pipeline_run
+
+            finish_pipeline_run(
+                run_id,
+                sync_status_val,
+                duration_ms=int((time.monotonic() - started_mono) * 1000),
+                provenance=manifest,
+                summary={
+                    "retrain_event_dl": retrain_event_dl,
+                    "forecast_count": len((event_forecasts or {}).get("forecasts") or []),
+                },
+                error_message=err_msg,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[DB] Peringatan: gagal menutup log pipeline_runs: {exc}")
+
+
+def _execute_full_sync(
+    *,
+    write_prediction: bool,
+    run_legacy_4h: bool,
+    retrain_event_dl: bool,
+    state_out: dict,
+) -> dict:
     print("=" * 60)
     print("[PipelineSync] Starting Automated Market Intelligence Pipeline...")
     print("=" * 60)
@@ -226,102 +286,103 @@ def run_full_sync(write_prediction: bool = True) -> dict:
     except Exception as exc:
         print(f"[PipelineSync] Feature matrix build failed: {exc}")
 
-    # 7. 4H Bucketing & Interaction Features
-    #    Di dalam builder (step 7b) kalimat bucket di-encode dengan sentence
-    #    transformer dan direduksi PCA yang difit pada train saja; bucket tanpa
-    #    berita bernilai netral 0. Embedding gagal -> status "unavailable",
-    #    pipeline tetap jalan tanpa fitur embedding.
-    print("\n--- Step 7/8: 4H Bucketing & Interaction Features ---")
-    bucket_mode = data_cfg.get("bucket_mode", "price_history")
-    if bucket_mode == "price_history":
-        # Bucket untuk SELURUH history harga; fitur berita netral (0) bila tidak
-        # ada artikel, sehingga ukuran sampel tidak dibatasi cakupan berita.
-        from src.process.price_buckets import build_price_history_buckets
+    # 7. 4H Bucketing & Interaction Features (legacy, disabled by default)
+    if run_legacy_4h:
+        print("\n--- Step 7/9: 4H Bucketing & Interaction Features (Legacy) ---")
+        bucket_mode = data_cfg.get("bucket_mode", "price_history")
+        if bucket_mode == "price_history":
+            from src.process.price_buckets import build_price_history_buckets
 
-        build_price_history_buckets(
-            price_csv=data_cfg.get("price_file_complete", "data/raw/price/xauusd_h1_complete.csv"),
-            article_parquet=f"{processed_dir}/dataset_article.parquet",
-            calendar_csv=calendar_csv,
-            macro_csv=m_cfg.get("output_file", "data/raw/macro/macro_context.csv"),
-            output_parquet=f"{processed_dir}/bucketed_features.parquet",
-            embargo_hours=cfg.get("split", {}).get("embargo_hours", 24),
-            train_ratio=cfg.get("split", {}).get("train", 0.6),
-            val_ratio=cfg.get("split", {}).get("val", 0.2),
-            vol_lookback_days=cfg.get("label", {}).get("vol_lookback_days", 20),
-            sentiment_col=news_cfg.get("sentiment_column", "overall_sentiment_score"),
-            split_mode=cfg.get("split", {}).get("mode", "chronological"),
-            gold_weighting=news_cfg.get("gold_weighting", False),
-        )
+            build_price_history_buckets(
+                price_csv=data_cfg.get("price_file_complete", "data/raw/price/xauusd_h1_complete.csv"),
+                article_parquet=f"{processed_dir}/dataset_article.parquet",
+                calendar_csv=calendar_csv,
+                macro_csv=m_cfg.get("output_file", "data/raw/macro/macro_context.csv"),
+                output_parquet=f"{processed_dir}/bucketed_features.parquet",
+                embargo_hours=cfg.get("split", {}).get("embargo_hours", 24),
+                train_ratio=cfg.get("split", {}).get("train", 0.6),
+                val_ratio=cfg.get("split", {}).get("val", 0.2),
+                vol_lookback_days=cfg.get("label", {}).get("vol_lookback_days", 20),
+                sentiment_col=news_cfg.get("sentiment_column", "overall_sentiment_score"),
+                split_mode=cfg.get("split", {}).get("mode", "chronological"),
+                gold_weighting=news_cfg.get("gold_weighting", False),
+            )
+        else:
+            harmonize_buckets(
+                article_parquet=f"{processed_dir}/dataset_article.parquet",
+                calendar_csv=calendar_csv,
+                price_csv=data_cfg.get("price_file_complete", "data/raw/price/xauusd_h1_complete.csv"),
+                macro_csv=m_cfg.get("output_file", "data/raw/macro/macro_context.csv"),
+                output_parquet=f"{processed_dir}/bucketed_features.parquet",
+                embargo_hours=cfg.get("split", {}).get("embargo_hours", 24),
+                train_ratio=cfg.get("split", {}).get("train", 0.6),
+                val_ratio=cfg.get("split", {}).get("val", 0.2),
+            )
     else:
-        harmonize_buckets(
-            article_parquet=f"{processed_dir}/dataset_article.parquet",
-            calendar_csv=calendar_csv,
-            price_csv=data_cfg.get("price_file_complete", "data/raw/price/xauusd_h1_complete.csv"),
-            macro_csv=m_cfg.get("output_file", "data/raw/macro/macro_context.csv"),
-            output_parquet=f"{processed_dir}/bucketed_features.parquet",
-            embargo_hours=cfg.get("split", {}).get("embargo_hours", 24),
-            train_ratio=cfg.get("split", {}).get("train", 0.6),
-            val_ratio=cfg.get("split", {}).get("val", 0.2),
-        )
+        print("\n--- Step 7/9: Legacy 4H Bucketing skipped (run_legacy_4h=False) ---")
 
-    # 8. Provenance manifest (artefak data) — ditulis dulu agar stage
-    #    signifikansi bisa memverifikasi artifact (parquet <= provenance).
+    # 8. Provenance manifest (artefak data)
     print("\n--- Step 8/9: Provenance Manifest ---")
-    bucketed_entry = {
-        "artifact": f"{processed_dir}/bucketed_features.parquet",
-        "source": "rss_feeds+vader | bls_api_v2+fred_csv | yfinance GC=F | yfinance ^TNX/DX-Y.NYB/CL=F",
-        "generated_at": now_str(),
-        "as_of": None,
-        "is_simulated": False,
-    }
-    manifest = merge_provenance(provenance_path, provenance_entries + [bucketed_entry])
+    extra_entries = []
+    if run_legacy_4h:
+        extra_entries.append(
+            {
+                "artifact": f"{processed_dir}/bucketed_features.parquet",
+                "source": "rss_feeds+vader | bls_api_v2+fred_csv | yfinance GC=F | yfinance ^TNX/DX-Y.NYB/CL=F",
+                "generated_at": now_str(),
+                "as_of": None,
+                "is_simulated": False,
+            }
+        )
+    manifest = merge_provenance(provenance_path, provenance_entries + extra_entries)
     write_provenance(provenance_path, manifest)
+    state_out["manifest"] = manifest
     print(f"[PipelineSync] Provenance manifest written: {provenance_path}")
 
-    # 9. Retrain + evaluasi + prediksi di atas artifact baru.
-    #    Data yang di-refresh tapi model tidak di-retrain akan membuat prediksi
-    #    dan laporan tertinggal dari data — stage ini menjaga konsistensi.
-    #    (Stage ini juga menambahkan entri model & significance ke provenance.)
-    print("\n--- Step 9/9: Retrain, Evaluation & Prediction ---")
+    # 9. Retrain LightGBM 4H (legacy, disabled by default)
     retrain_result = None
-    prediction = None
-    try:
-        from src.pipeline.retrain import run_training_and_evaluation
+    prediction = {"status": "disabled", "reason": "Prediksi 4H dinonaktifkan (gunakan Event Forecaster DL)."}
+    if run_legacy_4h:
+        print("\n--- Step 9/9: Retrain, Evaluation & Prediction (Legacy 4H) ---")
+        try:
+            from src.pipeline.retrain import run_training_and_evaluation
 
-        retrain_result = run_training_and_evaluation(
-            features_parquet=f"{processed_dir}/bucketed_features.parquet",
-            write_prediction=write_prediction,
-        )
-        prediction = retrain_result.get("prediction")
-        if retrain_result.get("status") != "ok":
-            print(f"[PipelineSync] Training dilewati: {retrain_result.get('reason')}")
-            prediction = prediction or {
-                "status": "skipped",
-                "reason": retrain_result.get("reason"),
-            }
-    except Exception as exc:
-        print(f"[PipelineSync] Retrain/evaluasi gagal: {exc}")
-        prediction = {"status": "unavailable", "reason": str(exc)}
+            retrain_result = run_training_and_evaluation(
+                features_parquet=f"{processed_dir}/bucketed_features.parquet",
+                write_prediction=write_prediction,
+            )
+            prediction = retrain_result.get("prediction")
+            if retrain_result.get("status") != "ok":
+                print(f"[PipelineSync] Training dilewati: {retrain_result.get('reason')}")
+                prediction = prediction or {
+                    "status": "skipped",
+                    "reason": retrain_result.get("reason"),
+                }
+        except Exception as exc:
+            print(f"[PipelineSync] Retrain/evaluasi gagal: {exc}")
+            prediction = {"status": "unavailable", "reason": str(exc)}
+    else:
+        print("\n--- Step 9/9: Legacy 4H Retrain skipped (run_legacy_4h=False) ---")
 
     # 9b. Pre-Event Macro Forecaster & Direct XAU/USD Release Impact
     print("\n--- Step 9b/9: Pre-Event Macro Forecaster ---")
     event_forecasts = None
     try:
-        from src.models.event_forecaster import train_and_forecast_events
+        from src.models.dl_event_forecaster import refresh_event_forecasts_from_config
 
-        event_forecasts = train_and_forecast_events(
-            calendar_path=calendar_csv,
-            macro_path=m_cfg.get("output_file", "data/raw/macro/macro_context.csv"),
-            price_path=data_cfg.get("price_file_complete", "data/raw/price/xauusd_h1_complete.csv"),
-            news_path=corpus_path,
+        event_forecasts = refresh_event_forecasts_from_config(
+            fast=not retrain_event_dl,
+            cfg=cfg,
         )
         print(
-            f"[PipelineSync] Pre-Event Forecasts: {len(event_forecasts.get('forecasts', []))} event mendatang."
+            f"[PipelineSync] Pre-Event Forecasts ({'retrain' if retrain_event_dl else 'checkpoint_fast'}): "
+            f"{len(event_forecasts.get('forecasts', []))} event mendatang."
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[PipelineSync] Pre-Event Forecaster gagal: {type(exc).__name__}: {exc}")
         event_forecasts = {"status": "unavailable", "reason": str(exc)}
 
+    state_out["event_forecasts"] = event_forecasts
     print("\n" + "=" * 60)
     if prediction:
         print(f"[PipelineSync] Pipeline Sync Finished! Status: {prediction.get('status', 'ok')}")

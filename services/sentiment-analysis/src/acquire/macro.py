@@ -118,6 +118,57 @@ def _load_fred_daily_series(
     return s.sort_index(), status
 
 
+def _resolve_yf_cache_dir(output_path: str, cache_dir: str | Path | None = None) -> Path:
+    if cache_dir is not None:
+        return Path(cache_dir)
+    norm = str(output_path).replace("\\", "/")
+    if norm.startswith("data/") or "/data/" in norm:
+        return Path("data/cache")
+    return Path(output_path).parent / "_yf_cache"
+
+
+def _save_yf_cache(name: str, s: pd.Series, cache_dir: Path) -> None:
+    if s.empty:
+        return
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        out = pd.DataFrame({"date": s.index.strftime("%Y-%m-%d"), "value": s.to_numpy(dtype=float)})
+        out.to_csv(cache_dir / f"yf_{name}.csv", index=False)
+    except OSError:
+        pass
+
+
+def _load_yf_cache(name: str, cache_dir: Path) -> pd.Series:
+    p = cache_dir / f"yf_{name}.csv"
+    if not p.exists():
+        return pd.Series(dtype=float)
+    try:
+        df = pd.read_csv(p)
+        if df.empty or "date" not in df.columns or "value" not in df.columns:
+            return pd.Series(dtype=float)
+        idx = pd.to_datetime(df["date"], utc=True).dt.normalize()
+        s = pd.Series(pd.to_numeric(df["value"], errors="coerce").to_numpy(dtype=float), index=idx).dropna()
+        s = s[~s.index.duplicated(keep="last")]
+        return s.sort_index()
+    except Exception:  # noqa: BLE001
+        return pd.Series(dtype=float)
+
+
+def _load_existing_csv_series(existing_df: pd.DataFrame | None, name: str) -> pd.Series:
+    if existing_df is None or existing_df.empty:
+        return pd.Series(dtype=float)
+    raw_col = f"{name}_raw_close"
+    if "date" not in existing_df.columns or raw_col not in existing_df.columns:
+        return pd.Series(dtype=float)
+    try:
+        idx = pd.to_datetime(existing_df["date"], utc=True).dt.normalize()
+        s = pd.Series(pd.to_numeric(existing_df[raw_col], errors="coerce").to_numpy(dtype=float), index=idx).dropna()
+        s = s[~s.index.duplicated(keep="last")]
+        return s.sort_index()
+    except Exception:  # noqa: BLE001
+        return pd.Series(dtype=float)
+
+
 def fetch_and_align_macro_data(
     tickers: dict[str, str] | None = None,
     start_date: str = "2010-01-01",
@@ -125,12 +176,13 @@ def fetch_and_align_macro_data(
     output_path: str = "data/raw/macro/macro_context.csv",
     lag_days: int = 1,
     fred_daily_series: dict[str, str] | None = None,
+    cache_dir: str | Path | None = None,
 ) -> pd.DataFrame:
     """Acquire, align, compute deltas, and PIT-shift macro series.
 
     Zero-lookahead: features at date T only contain information from T - lag_days.
-    Failed series are kept as NaN with ``is_simulated = True`` — never filled
-    with synthetic values.
+    Preserves previously cached or existing valid series when a transient network
+    outage occurs instead of overwriting valid history with NaN.
     """
     if tickers is None and fred_daily_series is None:
         tickers = dict(DEFAULT_TICKERS)
@@ -140,6 +192,23 @@ def fetch_and_align_macro_data(
         fred_daily_series = dict(fred_daily_series or {})
 
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    yf_cache_dir = _resolve_yf_cache_dir(output_path, cache_dir=cache_dir)
+
+    existing_df: pd.DataFrame | None = None
+    if os.path.exists(output_path):
+        try:
+            existing_df = pd.read_csv(output_path)
+        except Exception:  # noqa: BLE001
+            existing_df = None
+    if existing_df is None or existing_df.empty:
+        try:
+            from src.db import load_macro_daily_df
+
+            db_df = load_macro_daily_df()
+            if db_df is not None and not db_df.empty:
+                existing_df = db_df
+        except Exception as exc:  # noqa: BLE001
+            print(f"[DB] Gagal memuat fallback macro_daily_observations: {exc}")
 
     # Default to "today" so the artifact is never stale by construction.
     end_dt = pd.Timestamp(end_date, tz="UTC") if end_date else pd.Timestamp.now(tz="UTC")
@@ -153,8 +222,33 @@ def fetch_and_align_macro_data(
         # yfinance `end` is exclusive; add a day so the requested end is included.
         end_iso = (end_dt + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
         s = _download_series_yf(ticker, start_date=pre_buffer_start, end_date=end_iso)
+        if not s.empty:
+            _save_yf_cache(name, s, yf_cache_dir)
+            series_status[name] = "ok"
+        else:
+            cached = _load_yf_cache(name, yf_cache_dir)
+            if not cached.empty:
+                s = cached
+                series_status[name] = "ok (cache stale)"
+            else:
+                from_csv = _load_existing_csv_series(existing_df, name)
+                if not from_csv.empty:
+                    s = from_csv
+                    series_status[name] = "ok (existing csv fallback)"
+                else:
+                    try:
+                        from src.db import load_macro_daily_df
+
+                        db_macro = load_macro_daily_df()
+                        from_db = _load_existing_csv_series(db_macro, name)
+                        if not from_db.empty:
+                            s = from_db
+                            series_status[name] = "ok (postgres fallback)"
+                        else:
+                            series_status[name] = "unavailable: download failed"
+                    except Exception:  # noqa: BLE001
+                        series_status[name] = "unavailable: download failed"
         raw_series[name] = s
-        series_status[name] = "ok" if not s.empty else "unavailable: download failed"
 
     for name, series_id in fred_daily_series.items():
         s, status = _load_fred_daily_series(series_id, cache_max_age_hours=24.0)
@@ -228,6 +322,14 @@ def fetch_and_align_macro_data(
     df_sliced["date"] = df_sliced["date"].dt.strftime("%Y-%m-%d %H:%M:%S+00:00")
 
     df_sliced.to_csv(output_path, index=False)
+    try:
+        from src.db import upsert_macro_daily_df
+
+        db_rows = upsert_macro_daily_df(df_sliced)
+        if db_rows > 0:
+            print(f"[DB] Upserted {db_rows} rows into macro_daily_observations.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal sinkron macro_daily_observations: {exc}")
     n_sim = int(df_sliced["is_simulated"].sum())
     print(
         f"[Macro] Point-in-time macro context saved: {output_path} "
@@ -342,6 +444,14 @@ def fetch_and_align_monthly_macro_indicators(
     if not out_df.empty:
         out_df = out_df.sort_values(["available_utc", "series_id"]).reset_index(drop=True)
     out_df.to_csv(output_path, index=False)
+    try:
+        from src.db import upsert_macro_monthly_df
+
+        db_monthly = upsert_macro_monthly_df(out_df)
+        if db_monthly > 0:
+            print(f"[DB] Upserted {db_monthly} rows into macro_monthly_indicators.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DB] Peringatan: gagal sinkron macro_monthly_indicators: {exc}")
     print(
         f"[Macro] Monthly PIT macro indicators saved: {output_path} "
         f"({len(out_df)} rows) | statuses={statuses}"

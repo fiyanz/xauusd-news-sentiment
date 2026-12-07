@@ -1,11 +1,11 @@
 {
   "test_samples": 5206,
   "target": "ret_4h",
-  "champion_name": "Ridge_Linear",
+  "champion_name": "LightGBM",
   "selection_method": "cv_mean_rank_ic",
   "baseline": {
-    "baseline_name": "LightGBM",
-    "baseline_model_type": "LGBMRegressor",
+    "baseline_name": "Ridge_Linear",
+    "baseline_model_type": "Ridge",
     "baseline_feature_count": 21,
     "baseline_feature_cols": [
       "z_score",
@@ -35,58 +35,58 @@
   },
   "models": {
     "baseline": {
-      "name": "LightGBM",
+      "name": "Ridge_Linear",
       "feature_count": 21,
-      "spearman_rank_ic": 0.0523,
-      "ic_pvalue": 0.00016,
-      "quintile_spread": 0.000725,
-      "directional_hit_ratio": 0.5261,
-      "directional_hit_ratio_hits": 1963,
+      "spearman_rank_ic": 0.0416,
+      "ic_pvalue": 0.00266,
+      "quintile_spread": 0.00058,
+      "directional_hit_ratio": 0.5224,
+      "directional_hit_ratio_hits": 1949,
       "directional_hit_ratio_n": 3731,
       "hit_ratio_ci95": [
-        0.5101,
-        0.5421
+        0.5063,
+        0.5384
       ],
-      "hit_ratio_pvalue": 0.00149,
-      "pesaran_timmermann_stat": 2.6017,
-      "pt_pvalue": 0.00464,
-      "negative_control_ic": 0.0007
+      "hit_ratio_pvalue": 0.00657,
+      "pesaran_timmermann_stat": 2.2231,
+      "pt_pvalue": 0.01311,
+      "negative_control_ic": 0.0004
     },
     "full": {
-      "name": "Ridge_Linear",
+      "name": "LightGBM",
       "feature_count": 44,
-      "spearman_rank_ic": 0.0356,
-      "ic_pvalue": 0.01027,
-      "quintile_spread": 0.000536,
-      "directional_hit_ratio": 0.5165,
-      "directional_hit_ratio_hits": 1927,
+      "spearman_rank_ic": 0.0167,
+      "ic_pvalue": 0.22709,
+      "quintile_spread": 0.00017,
+      "directional_hit_ratio": 0.5304,
+      "directional_hit_ratio_hits": 1979,
       "directional_hit_ratio_n": 3731,
       "hit_ratio_ci95": [
-        0.5004,
-        0.5325
+        0.5144,
+        0.5464
       ],
-      "hit_ratio_pvalue": 0.04578,
-      "pesaran_timmermann_stat": 1.7883,
-      "pt_pvalue": 0.03687,
-      "negative_control_ic": -0.0045
+      "hit_ratio_pvalue": 0.00021,
+      "pesaran_timmermann_stat": 0.3253,
+      "pt_pvalue": 0.37247,
+      "negative_control_ic": -0.0024
     }
   },
   "delta_alpha": {
-    "rank_ic_improvement": -0.0167,
-    "hit_ratio_improvement": -0.0096,
+    "rank_ic_improvement": -0.0249,
+    "hit_ratio_improvement": 0.008,
     "sentiment_adds_value": false,
     "sentiment_adds_value_basis": "full model rank IC > baseline rank IC, paired bootstrap p < 0.05",
     "sentiment_adds_value_note": null,
     "paired_ic_test": {
-      "delta_mean": -0.01661,
-      "p_value": 0.929,
+      "delta_mean": -0.02473,
+      "p_value": 0.971,
       "n_boot": 1000
     },
-    "rank_ic_pvalue": 0.01027,
-    "hit_ratio_pvalue": 0.04578,
+    "rank_ic_pvalue": 0.22709,
+    "hit_ratio_pvalue": 0.00021,
     "hit_ratio_ci95": [
-      0.5004,
-      0.5325
+      0.5144,
+      0.5464
     ]
   }
 }

@@ -20,6 +20,7 @@ from src.models.event_forecaster import train_and_forecast_events  # noqa: E402
 from src.models.forecast_archive import export_archive_csv, load_forecast_archive, sync_forecast_archive  # noqa: E402
 from src.process.event_panel import (  # noqa: E402
     DAILY_MKT_MACRO_COLS,
+    DL_STAGE1_CTX_COLS,
     STAGE1_FEATURE_COLS,
     build_daily_market_macro_frame,
     build_event_panel,
@@ -508,3 +509,74 @@ def test_new_macro_features_zero_future_leakage(tmp_path: Path) -> None:
     assert abs(float(feb_row["latest_cpi_yoy"]) - 7.1) < 1e-6
     assert abs(float(feb_row["latest_core_cpi_yoy"]) - 6.0) < 1e-6
     assert np.isfinite(float(feb_row["fedwatch_prob_hold"]))
+
+
+def test_stage1_stage2_dual_perspective_alignment_and_determinism(tmp_path: Path) -> None:
+    """Pastikan agregasi Stage 1->Stage 2 konsisten matematis, dual-perspective hadir, & deterministik."""
+    p1 = infer_events_from_checkpoints(
+        forecasts_path=tmp_path / "f1.json",
+        scoreboard_path=tmp_path / "s1.json",
+        archive_dir=tmp_path / "a1",
+    )
+    p2 = infer_events_from_checkpoints(
+        forecasts_path=tmp_path / "f2.json",
+        scoreboard_path=tmp_path / "s2.json",
+        archive_dir=tmp_path / "a2",
+    )
+    assert p1["status"] == "ok" and len(p1["forecasts"]) == 4
+
+    by_code_1 = {fc["event_code"]: fc for fc in p1["forecasts"]}
+    by_code_2 = {fc["event_code"]: fc for fc in p2["forecasts"]}
+
+    for code in ("fomc", "cpi", "pce", "nfp"):
+        fc1 = by_code_1[code]
+        fc2 = by_code_2[code]
+        x1 = fc1["xau_impact"]
+        x2 = fc2["xau_impact"]
+
+        # Determinisme penuh antar 2 run checkpoint
+        assert fc1["predicted_p50"] == fc2["predicted_p50"]
+        assert x1["predicted_pips_p50"] == x2["predicted_pips_p50"]
+        assert x1["predicted_release_range_pips"] == x2["predicted_release_range_pips"]
+
+        # Total probabilitas 3 skenario = 100% dan tidak statis 25/50/25 pada non-FOMC
+        scens = x1["scenarios"]
+        probs = [float(s["probability_pct"]) for s in scens]
+        assert abs(sum(probs) - 100.0) <= 0.3
+        if code != "fomc":
+            assert tuple(probs) != (25.0, 50.0, 25.0)
+
+        # Konsistensi matematis Stage 2 = rata-rata berbobot 3 skenario
+        weighted_p50 = sum((float(s["probability_pct"]) / 100.0) * float(s["dl_predicted_pips_p50"]) for s in scens)
+        weighted_rng = sum((float(s["probability_pct"]) / 100.0) * float(s["dl_predicted_range_pips"]) for s in scens)
+        assert abs(float(x1["predicted_pips_p50"]) - weighted_p50) <= 0.5
+        assert abs(float(x1["predicted_release_range_pips"]) - weighted_rng) <= 0.5
+
+        # Dual-perspective (Empiris AI + Teori Makro) + skala volatilitas seragam
+        assert x1["macro_theory_bias"] in ("BULLISH", "BEARISH", "NEUTRAL")
+        assert isinstance(x1["macro_theory_pips_p50"], float)
+        assert x1["direction_alignment"] in ("ALIGNED", "DIVERGENT_PRICED_IN")
+        assert isinstance(x1["alignment_explanation"], str) and len(x1["alignment_explanation"]) > 20
+        assert x1["volatility_scope"] == "cross_event"
+        sc_map = {s["scenario"]: s for s in scens}
+        assert sc_map["hawkish"]["macro_theory_bias"] == "BEARISH"
+        assert sc_map["inline"]["macro_theory_bias"] == "NEUTRAL"
+        assert sc_map["dovish"]["macro_theory_bias"] == "BULLISH"
+        assert sc_map["hawkish"]["macro_theory_pips_p50"] < 0 < sc_map["dovish"]["macro_theory_pips_p50"]
+
+
+def test_fomc_stage1_regularization_and_no_spurious_news_count() -> None:
+    """Pastikan fitur non-stasioner & overfitting parah pada FOMC Stage 1 sudah diatasi."""
+    assert "pre_news_count_7d" not in STAGE1_FEATURE_COLS["fomc"]
+    assert "xau_rsi14_norm" not in DL_STAGE1_CTX_COLS["fomc"]
+
+    forecasts_path = Path(__file__).resolve().parents[1] / "data" / "processed" / "upcoming_event_forecasts.json"
+    payload = json.loads(forecasts_path.read_text(encoding="utf-8"))
+    fomc = [fc for fc in payload.get("forecasts") or [] if fc.get("event_code") == "fomc"][0]
+    ev = fomc["oos_evaluation"]
+    assert float(ev["brier_score"]) < float(ev["baseline_brier_score"])
+
+    th = ev["training_history"]
+    best_ep = int(th["best_epoch"])
+    best_row = [e for e in th["epochs"] if int(e["epoch"]) == best_ep][0]
+    assert float(best_row["val_loss"]) / max(float(best_row["train_loss"]), 1e-6) <= 1.65

@@ -173,11 +173,9 @@ STAGE1_FEATURE_COLS: dict[str, list[str]] = {
         "prev_rate",
         "lag_1",
         "lag_2",
-        "lag_3",
         "roll_mean_3",
         "us10y_level",
         "yield_minus_fed_rate",
-        "us10y_delta_20d",
         "us2y_level",
         "us2y_minus_fed_rate",
         "us2y_delta_20d",
@@ -187,27 +185,16 @@ STAGE1_FEATURE_COLS: dict[str, list[str]] = {
         "fedwatch_prob_cut",
         "fedwatch_prob_hold",
         "fedwatch_prob_hike",
-        "dxy_level",
-        "dxy_delta_20d",
-        "oil_level",
-        "oil_delta_60d",
         "latest_cpi_mom",
-        "latest_cpi_3m_mean",
         "latest_cpi_yoy",
-        "latest_core_cpi_mom",
         "latest_core_cpi_yoy",
         "latest_pce_mom",
-        "latest_pce_3m_mean",
-        "latest_ppi_mom",
         "latest_ppi_yoy",
-        "latest_nfp_k",
         "latest_nfp_3m_mean",
         "latest_unrate",
         "latest_unrate_delta_3m",
-        "latest_wage_mom",
         "latest_wage_yoy",
         "pre_news_sentiment_7d",
-        "pre_news_count_7d",
     ],
 }
 
@@ -220,7 +207,8 @@ DL_STAGE1_EXTRA_XAU_COLS: list[str] = [
 ]
 
 DL_STAGE1_CTX_COLS: dict[str, list[str]] = {
-    code: cols + DL_STAGE1_EXTRA_XAU_COLS for code, cols in STAGE1_FEATURE_COLS.items()
+    code: (list(cols) if code == "fomc" else cols + DL_STAGE1_EXTRA_XAU_COLS)
+    for code, cols in STAGE1_FEATURE_COLS.items()
 }
 
 DAILY_MKT_MACRO_COLS: list[str] = [
