@@ -283,6 +283,27 @@ menampilkan panel "dampak berita" di terminal chart. Bila service down:
 web fallback membaca artifact lokal; bila itu juga tak ada: response
 `unavailable` — model tidak pernah berbohong.
 
+### 10.4 Pre-Event Macro Forecaster (2-Tahap) & Persistensi PostgreSQL
+
+Selain model arah 4H, pipeline menjalankan Pre-Event Forecaster 2-tahap
+(`src/models/dl_event_forecaster.py`, `src/process/event_panel.py`) untuk
+4 event makro utama (**NFP**, **CPI**, **PCE**, **FOMC**):
+
+1. **Stage 1 (Prediksi Rilis Makro)**: memprediksi angka/keputusan ekonomi
+   yang akan dirilis. Khusus FOMC, `FOMCMacroNet` dipangkas ke 25 fitur makro
+   inti dengan regularisasi ketat (`hidden_dim=12`, dropout `0.45`, weight decay
+   `0.12`, label smoothing `0.14`, damped inverse-frequency class weights pada
+   train fold, early stopping, serta validation temperature scaling) — menekan
+   rasio loss train/val ke **0.948x** dengan OOS Brier score **0.4824** (vs
+   baseline **0.6933**).
+2. **Stage 2 (Dampak Langsung XAU/USD)**: memproyeksikan median delta (USD &
+   pips) serta lebar ayunan 1 jam saat rilis; dirangkum di top bar web sebagai
+   `AgendaImpactPill` non-ambigu.
+3. **Persistensi PostgreSQL**: setiap hasil inferensi, arsip Prediksi vs
+   Aktual, serta evaluasi scoreboard disimpan ke `event_forecast_runs`,
+   `event_forecast_archive` (dengan guard SQL atomik `CASE WHEN` agar baris live
+   yang sudah `graded` tidak pernah tertimpa), dan `model_evaluations`.
+
 ---
 
 ## 11. Alur satu hari operasional

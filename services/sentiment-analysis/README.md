@@ -53,9 +53,15 @@ src/pipeline/sync.py
 | `src/features/reduce.py` | Preprocessing: PCA per blok berkorelasi + encoding waktu siklikal (TF-IDF ikut dipakai) |
 | `src/models/train.py` | 4 model, CV, champion by CV |
 | `src/models/predict.py` | Prediksi 4H live |
+| `src/models/dl_event_forecaster.py` | Pre-Event Deep Learning Forecaster 2-tahap (Stage 1 makro termasuk `FOMCMacroNet` 25 fitur + Stage 2 XAU/USD) |
+| `src/models/forecast_archive.py` | Arsip permanen Prediksi vs Aktual JSONL + PostgreSQL & live grading scoreboard |
+| `src/process/event_panel.py` | Panel event rilis makro (`NFP`, `CPI`, `PCE`, `FOMC`) + fitur PIT |
 | `src/evaluate/significance.py` | p-value, Wilson CI, Pesaran-Timmermann |
 | `src/evaluate/evaluate_fair.py` | Baseline vs full model |
 | `src/evaluate/evaluate_models.py` | Metrik lengkap + laporan markdown |
+| `src/db.py` | Adapter PostgreSQL (`psycopg[binary]`), multi-values batch, atomic `CASE WHEN` immutability, sanitasi URL |
+| `src/pipeline/backfill_sql.py` | Script idempoten untuk backfill kalender, makro, forecast runs, dan arsip ke PostgreSQL |
+| `src/serve.py` | HTTP FastAPI `:8000` (`/sync`, `/events/forecasts*`, `/events/forecast/refresh` default `fast=True`, `/calendar/refresh`) |
 
 ## 3. Menjalankan
 
@@ -88,6 +94,15 @@ uv run python -m src.pipeline.sync
 
 # Hanya retrain + evaluasi di atas artifact yang ada
 uv run python -m src.pipeline.retrain
+
+# Backfill data live/pipeline yang sudah ada ke PostgreSQL
+uv run python -m src.pipeline.backfill_sql
+
+# Pre-Event Macro Forecaster (mode cepat dari checkpoint atau retrain penuh)
+uv run python -m src.models.dl_event_forecaster --fast
+
+# Service HTTP FastAPI (:8000) dengan NewsWatcher opsional
+ENABLE_NEWS_WATCHER=true uv run uvicorn src.serve:app --host 0.0.0.0 --port 8000
 
 # Per modul
 uv run python -m src.acquire.price
@@ -140,7 +155,7 @@ uv run python -m src.evaluate.significance
 ## 6. Testing
 
 ```bash
-.venv/bin/python -m pytest -q
+uv run pytest -q
 ```
 
 Test mencakup: struktur data, anti look-ahead, provenance, signifikansi,

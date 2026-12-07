@@ -12,9 +12,9 @@ internet :80
    └── nginx (nginx:1.27-alpine)
          ├── /       → web:3000   (Next.js 15 standalone)
          └── /api/   → api:4000   (Fastify, SSE-aware)
-api ── HTTP ──→ sentiment:8000    (FastAPI + torch CPU, /health /sync /sync/status /prediction)
-worker ─ HTTP ─→ sentiment:8000   (cron ingest + sync, image "app" sama dengan api)
-api/worker/migrate ──→ db:5432    (postgres:16.6-alpine)
+api ── HTTP ──→ sentiment:8000    (FastAPI + torch CPU, /health /sync /events/forecasts* /events/forecast/refresh /calendar/refresh)
+worker ─ HTTP ─→ sentiment:8000   (cron ingest + sync + /calendar/refresh, image "app" sama dengan api)
+api/worker/migrate/sentiment ──→ db:5432 / PostgreSQL (TiDB Cloud PG saat DATABASE_URL diset)
 ```
 
 | Image | Isi | Ukuran actual (build lokal) |
@@ -86,7 +86,7 @@ nano .env   # WAJIB diisi:
 | Variabel | Keterangan |
 |---|---|
 | `POSTGRES_PASSWORD` | password kuat, mis. `openssl rand -base64 24` |
-| `PIPELINE_SYNC_TOKEN` | token acak panjang untuk trigger sync via API |
+| `PIPELINE_SYNC_TOKEN` | token acak panjang (`x-pipeline-token`, constant-time) untuk `/api/v1/pipeline/sync`, `/api/v1/analytics/event-forecasts/refresh?fast=false`, dan validasi internal `sentiment:8000` |
 | `WEB_ORIGIN` | origin web publik (CORS), mis. `https://domain-anda` |
 | `DERIV_APP_ID` / `DERIV_API_TOKEN` | opsional (market data publik Deriv) |
 | `NEWSAPI_AI_KEY` / `NEWS_API_KEY` / `GNEWS_API_KEY` | opsional, dibaca pipeline Python |
@@ -170,6 +170,10 @@ curl -fsS 'http://localhost/api/v1/news/latest?limit=5'        # news DB
 curl -N --max-time 15 http://localhost/api/v1/market/xauusd/stream
 # Prediksi macro (api fetch ke sentiment /prediction):
 curl -fsS http://localhost/api/v1/analytics/macro-sentiment/latest
+# Pre-event forecasts, histori, & log eksekusi pipeline (PostgreSQL):
+curl -fsS http://localhost/api/v1/analytics/event-forecasts
+curl -fsS 'http://localhost/api/v1/analytics/event-forecasts/history?limit=10'
+curl -fsS 'http://localhost/api/v1/pipeline/runs?limit=10'
 # Trigger sync manual (token dari .env):
 curl -X POST -H "x-pipeline-token: $PIPELINE_SYNC_TOKEN" \
      http://localhost/api/v1/pipeline/sync

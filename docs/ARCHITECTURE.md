@@ -11,13 +11,13 @@ service pipeline Python, alur data, dan integrasi model ML.
 sistem-informasi-market-xauusd/
 ├── apps/
 │   ├── api/          # Fastify — REST + SSE (port 4000)
-│   ├── web/          # Next.js 15 App Router + lightweight-charts (port 3000)
+│   ├── web/          # Next.js 15 App Router + lightweight-charts (top bar `agenda-impact-pill.tsx`, sanitasi URL berita di `news-panel.tsx`, port 3000)
 │   └── worker/       # Scheduled ingestion (tsx)
 ├── packages/
 │   ├── types/              # Skema Zod bersama (OHLCV, COT, EconomicRelease, dst.)
-│   ├── database/           # Skema Drizzle (PostgreSQL) + drizzle-kit migration
+│   ├── database/           # Skema Drizzle (20 tabel PostgreSQL) + adapter kanonik (`candle-adapter.ts`, `pipeline-adapter.ts` dengan `node:timers/promises`)
 │   ├── core-analytics/     # Surprise, reaction windows, agregasi event study
-│   └── financial-clients/  # Kalender, COT CFTC, candle XAUUSD (CSV parser)
+│   └── financial-clients/  # Kalender, COT CFTC, candle XAUUSD (DB → CSV), HTTP peer sentiment
 ├── services/
 │   └── sentiment-analysis/ # Pipeline Python (uv): acquire → process → ML
 ├── docs/                   # PRD, arsitektur, diagram
@@ -96,6 +96,36 @@ Semua artifact membawa metadata *provenance* (`source`, `generated_at`,
 `--interval` (default 30 menit). Status tercatat di
 `data/processed/realtime_status.json`; loop berhenti anggun saat Ctrl+C dan
 kegagalan satu siklus tidak menghentikan loop.
+
+### 2.3 Persistensi PostgreSQL (Data Live & Pipeline)
+
+Data operasional live dan histori pipeline disimpan ke PostgreSQL (SQL + JSONB)
+melalui `packages/database/src/schema.ts` (20 tabel Drizzle) dan adapter Python
+`services/sentiment-analysis/src/db.py` (`psycopg[binary]`, multi-values batch):
+
+- **7 tabel pipeline operasional**: `economic_release_revisions` (audit revisi rilis),
+  `macro_daily_observations` (seri makro harian ternormalisasi),
+  `macro_monthly_indicators` (indikator bulanan makro), `pipeline_runs`
+  (log eksekusi & durasi), `event_forecast_runs` (histori proyeksi append-only),
+  `event_forecast_archive` (arsip Prediksi vs Aktual dengan immutability SQL atomik
+  via `ON CONFLICT ... DO UPDATE SET ... CASE WHEN` untuk baris `live`/`live_pre_release`
+  yang sudah `graded`), dan `model_evaluations` (scoreboard & evaluasi OOS).
+- Parquet training historis berukuran besar tetap berada di disk lokal / Kaggle agar
+  beban database produksi tetap ramping dan fokus ke data live serta riwayat analitik.
+
+### 2.4 Pre-Event Deep Learning Forecaster (2-Tahap)
+
+Modul `src/models/dl_event_forecaster.py` dan `src/process/event_panel.py`
+menjalankan prediksi dua tahap per rilis makro utama (NFP, CPI, PCE, FOMC):
+
+- **Stage 1 (Makro)**: memprediksi angka/keputusan rilis mendatang. Untuk FOMC,
+  `FOMCMacroNet` memakai 25 fitur makro inti dengan regularisasi ketat (hidden
+  dimension 12, dropout, weight decay, label smoothing, damped class weights pada
+  train fold, early stopping, serta validation temperature scaling) agar terhindar
+  dari overfitting.
+- **Stage 2 (Dampak XAU/USD)**: memproyeksikan arah bersih (P50 dalam USD & pips)
+  serta lebar ayunan 1 jam saat rilis. Di UI top bar (`agenda-impact-pill.tsx`),
+  nilai ini dirangkum menjadi satu status non-ambigu (`Agenda ... | Potensi Gerak ...`).
 
 ---
 
@@ -196,14 +226,28 @@ graph TB
 
 ---
 
-## 6. Integritas & Pelaporan
+## 6. Integritas, Keamanan & Pelaporan
 
 - Setiap angka analitik dapat ditelusuri ke sumbernya lewat
-  `data/processed/provenance.json`.
+  `data/processed/provenance.json` dan tabel `pipeline_runs`.
 - Model dilatih di atas fitur nyata; hasil yang tidak signifikan dilaporkan
   jujur (`sentiment_adds_value: false`), bukan dipaksa terlihat sebagai *alpha*.
+- **Kontrol keamanan API & service**:
+  - `verifyPipelineToken` (`apps/api/src/routes/pipeline-auth.ts`) dan
+    `_verify_pipeline_token` (`services/sentiment-analysis/src/serve.py`)
+    memvalidasi `x-pipeline-token` secara *constant-time* untuk operasi mutasi berat
+    (`/api/v1/pipeline/sync`, `/api/v1/analytics/event-forecasts/refresh?fast=false`,
+    dan endpoint refresh di `:8000`).
+  - `POST /api/v1/analytics/event-forecasts/refresh` memakai default `fast=true`
+    dengan cooldown 30 detik (`429 rate_limited`) untuk mencegah CPU exhaustion/DoS.
+  - URL berita eksternal divalidasi hanya untuk skema `http:`/`https:` di
+    `db.py:_sanitize_http_url` saat ingestion dan `news-panel.tsx:safeExternalUrl`
+    saat render untuk mencegah XSS (`javascript:` / `data:`).
+  - Endpoint publik (`/api/v1/pipeline/runs`, `/events/forecasts/history`, dan
+    handler 503 di `serve.py`) men-sanitasi pesan error agar stack/exception DB
+    internal tidak bocor ke client.
 - Regression tests menjaga: anti look-ahead (merge `backward`), provenance,
-  signifikansi, dan skema fitur.
+  signifikansi, keamanan endpoint, immutability arsip, dan skema fitur.
 
 ## 7. Repositori & Penyimpanan Data
 

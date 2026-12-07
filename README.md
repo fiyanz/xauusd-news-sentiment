@@ -53,12 +53,16 @@ bun run db:migrate        # menerapkan migration dari ./drizzle
 # 4. Pipeline data + ML (opsional: config default memakai artifact repo)
 cd ../../services/sentiment-analysis
 uv run python -m src.pipeline.sync
+uv run python -m src.pipeline.backfill_sql   # backfill data live/pipeline ke PostgreSQL
 
-# 5. Jalankan aplikasi (dari root)
+# 5. Jalankan aplikasi (dari root + service HTTP sentiment)
 bun run dev
 #   web    -> http://localhost:3000
 #   api    -> http://localhost:4000
 #   worker -> bun x tsx apps/worker/src/index.ts
+
+# Service sentiment (dari services/sentiment-analysis)
+ENABLE_NEWS_WATCHER=true uv run uvicorn src.serve:app --host 0.0.0.0 --port 8000
 ```
 
 ## 3. Sumber Data (keyless)
@@ -160,6 +164,18 @@ flowchart LR
   (tidak ada hasil yang difabrikasi).
 - `data/processed/provenance.json` mencatat sumber, `generated_at`, dan status
   simulasi setiap artifact.
+- **Pre-Event Macro Forecaster 2-Tahap** (`src/models/dl_event_forecaster.py`,
+  `src/process/event_panel.py`): Stage 1 memprediksi rilis makro mendatang
+  (NFP, CPI, PCE, FOMC — termasuk `FOMCMacroNet` 25 fitur makro inti dengan
+  `hidden_dim=12`, dropout `0.45`, weight decay `0.12`, damped class weights,
+  dan temperature scaling) lalu Stage 2 memproyeksikan arah serta lebar ayunan
+  1 jam harga XAU/USD.
+- **Persistensi PostgreSQL (SQL + JSONB)** (`packages/database` 20 tabel Drizzle
+  + `services/sentiment-analysis/src/db.py`): seluruh data live & pipeline
+  operasional (kalender + audit revisi, seri makro harian/bulanan, berita live,
+  histori forecast, arsip Prediksi vs Aktual dengan immutability SQL atomik,
+  evaluasi model, dan log `pipeline_runs`) tersimpan di PostgreSQL, sementara
+  parquet training historis yang besar tetap disimpan di disk/Kaggle.
 
 ## 5. Output & Laporan
 
@@ -178,12 +194,17 @@ flowchart LR
 | `GET /api/v1/market/xauusd/latest` | harga terakhir |
 | `GET /api/v1/market/xauusd/candles` | candle per timeframe (intraday nyata bila ada) |
 | `GET /api/v1/market/xauusd/stream` | SSE tick (ditandai `isSimulated`) |
-| `GET /api/v1/calendar/upcoming` | kalender ekonomi |
+| `GET /api/v1/calendar/upcoming` | kalender ekonomi (DB-first PostgreSQL dengan fallback CSV) |
 | `GET /api/v1/analytics/event-study/:code` | event study dari data nyata |
 | `GET /api/v1/analytics/macro-sentiment/latest` | prediksi model |
+| `GET /api/v1/analytics/event-forecasts` | proyeksi event makro & dampak XAU/USD (+ fallback PostgreSQL) |
+| `GET /api/v1/analytics/event-forecasts/history` | histori append-only `event_forecast_runs` |
+| `GET /api/v1/analytics/event-archive` | arsip Prediksi vs Aktual (JSON / CSV dari PostgreSQL) |
+| `POST /api/v1/analytics/event-forecasts/refresh` | refresh proyeksi (default `fast=true` + cooldown 30s; `fast=false` wajib `x-pipeline-token`) |
 | `GET /api/v1/reports/cot/latest` | COT CFTC |
 | `GET /api/v1/reports/daily/latest` | digest harian |
-| `POST /api/v1/pipeline/sync` | trigger pipeline (wajib `x-pipeline-token`) |
+| `GET /api/v1/pipeline/runs` | riwayat eksekusi pipeline tersanitasi |
+| `POST /api/v1/pipeline/sync` | trigger pipeline (wajib `x-pipeline-token`, constant-time) |
 
 Route web (`/api/market/*`) adalah proksi/fallback yang membaca file pipeline
 secara langsung; semua menerapkan kontrak `unavailable`.
@@ -191,13 +212,16 @@ secara langsung; semua menerapkan kontrak `unavailable`.
 ## 7. Testing
 
 ```bash
-bun run test          # TypeScript (core-analytics)
+bun run test          # 4 workspace (core-analytics, financial-clients, web, worker)
 bun run check-types   # tsc --noEmit semua package
 bun run lint
 bun run build
 
-cd services/sentiment-analysis
-.venv/bin/python -m pytest -q
+cd apps/api
+bunx vitest@2.1.9 run test/agent-runtime.test.ts test/security-fixes.test.ts
+
+cd ../../services/sentiment-analysis
+uv run pytest -q
 ```
 
 ## 8. Cara Kerja Analisis Sentimen (penjelasan sederhana)
