@@ -605,7 +605,7 @@ def _filter_archive_rows(
                 db_rows = load_archive_rows_from_db(
                     dataset=ds, source=source, event_code=event_code
                 )
-                if db_rows:
+                if db_rows is not None:
                     return db_rows, columns
         except Exception as exc:  # noqa: BLE001
             print(f"[DB] Fallback ke JSONL untuk load archive ({ds}): {exc}")

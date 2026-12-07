@@ -381,6 +381,73 @@ def _predict_continuous_macro_net(
     return _apply_cqr_margin(raw_q, cqr_margin)
 
 
+def _compute_fomc_class_weights(y_int_tr: np.ndarray) -> torch.Tensor:
+    """Hitung damped inverse-frequency class weights khusus fold latih (zero leakage)."""
+    cls_counts = np.bincount(y_int_tr, minlength=len(FOMC_CLASSES)).astype(np.float64)
+    raw_w = np.sqrt(max(len(y_int_tr), 1) / np.maximum(len(FOMC_CLASSES) * cls_counts, 1.0))
+    raw_w = np.clip(raw_w, 0.65, 2.2)
+    raw_w = raw_w / np.mean(raw_w)
+    return torch.tensor(raw_w, dtype=torch.float32)
+
+
+def _fit_ensemble_temperature(
+    models: list[MacroSequenceNet],
+    t_sva: torch.Tensor | None,
+    t_cva: torch.Tensor | None,
+    t_yva: torch.Tensor | None,
+) -> float:
+    """Kalibrasi skalar temperatur ensemble FOMC pada split validasi (grid 0.6..2.5)."""
+    if t_sva is None or t_cva is None or t_yva is None or not models:
+        return 1.0
+    with torch.no_grad():
+        mean_logits = torch.stack([m(t_sva, t_cva, None) for m in models], dim=0).mean(dim=0)
+    temperature = 1.0
+    best_nll = float("inf")
+    for cand_t in np.linspace(0.6, 2.5, 26):
+        nll = float(F.cross_entropy(mean_logits / float(cand_t), t_yva).item())
+        if math.isfinite(nll) and nll < best_nll:
+            best_nll = nll
+            temperature = float(cand_t)
+    return temperature
+
+
+def _aggregate_seed_histories(
+    seed_histories: list[list[dict[str, Any]]],
+    best_epochs: list[int],
+) -> tuple[list[dict[str, Any]], int, float | None]:
+    """Ratakan kurva train/val loss lintas-seed dengan carry-forward state seed yang early-stop."""
+    max_ep_ran = max((len(h) for h in seed_histories), default=0)
+    avg_history: list[dict[str, Any]] = []
+    for ei in range(max_ep_ran):
+        tr_vals: list[float] = []
+        va_vals: list[float] = []
+        for h in seed_histories:
+            if not h:
+                continue
+            entry = h[ei] if ei < len(h) else h[-1]
+            if entry.get("train_loss") is not None:
+                tr_vals.append(float(entry["train_loss"]))
+            if entry.get("val_loss") is not None:
+                va_vals.append(float(entry["val_loss"]))
+        avg_history.append(
+            {
+                "epoch": ei + 1,
+                "train_loss": round(float(np.mean(tr_vals)), 5) if tr_vals else 0.0,
+                "val_loss": round(float(np.mean(va_vals)), 5) if va_vals else None,
+            }
+        )
+
+    va_entries = [e for e in avg_history if e["val_loss"] is not None]
+    best_avg = min(va_entries, key=lambda e: float(e["val_loss"])) if va_entries else None
+    best_ep = (
+        int(best_avg["epoch"])
+        if best_avg is not None
+        else (int(round(float(np.mean(best_epochs)))) if best_epochs else 1)
+    )
+    best_val_loss = best_avg["val_loss"] if best_avg is not None else None
+    return avg_history, best_ep, best_val_loss
+
+
 def _train_fomc_macro_net(
     backbone: BackboneType,
     X_seq_tr: np.ndarray,
@@ -397,12 +464,8 @@ def _train_fomc_macro_net(
     tr_end = n - val_n if val_n > 0 else n
 
     scaler, [(s_tr, c_tr)] = _fit_transform_seq_ctx(X_seq_tr[:tr_end], X_ctx_tr[:tr_end])
-    cls_counts = np.bincount(y_int[:tr_end], minlength=3).astype(np.float64)
-    raw_w = np.sqrt(max(len(y_int[:tr_end]), 1) / np.maximum(3.0 * cls_counts, 1.0))
-    raw_w = np.clip(raw_w, 0.65, 2.2)
-    raw_w = raw_w / np.mean(raw_w)
     train_criterion = nn.CrossEntropyLoss(
-        weight=torch.tensor(raw_w, dtype=torch.float32),
+        weight=_compute_fomc_class_weights(y_int[:tr_end]),
         label_smoothing=FOMC_LABEL_SMOOTHING,
     )
     val_criterion = nn.CrossEntropyLoss(label_smoothing=FOMC_LABEL_SMOOTHING)
@@ -449,8 +512,7 @@ def _train_fomc_macro_net(
                 opt.zero_grad(set_to_none=True)
                 seq_b = t_str[idx_b] + 0.08 * torch.randn_like(t_str[idx_b])
                 ctx_b = t_ctr[idx_b] + 0.10 * torch.randn_like(t_ctr[idx_b])
-                logits = model(seq_b, ctx_b, None)
-                loss = train_criterion(logits, t_ytr[idx_b])
+                loss = train_criterion(model(seq_b, ctx_b, None), t_ytr[idx_b])
                 if not torch.isfinite(loss):
                     continue
                 loss.backward()
@@ -484,44 +546,11 @@ def _train_fomc_macro_net(
         seed_histories.append(ep_hist)
         best_epochs.append(best_epoch)
 
-    # Validation temperature scaling untuk mengkalibrasi probabilitas ensemble FOMC
-    temperature = 1.0
-    if t_sva is not None and t_yva is not None and len(models) > 0:
-        with torch.no_grad():
-            mean_logits = torch.stack([m(t_sva, t_cva, None) for m in models], dim=0).mean(dim=0)
-        best_nll = float("inf")
-        for cand_t in np.linspace(0.6, 2.5, 26):
-            nll = float(F.cross_entropy(mean_logits / float(cand_t), t_yva).item())
-            if math.isfinite(nll) and nll < best_nll:
-                best_nll = nll
-                temperature = float(cand_t)
-
-    max_ep_ran = max((len(h) for h in seed_histories), default=0)
-    avg_history: list[dict[str, Any]] = []
-    for ei in range(max_ep_ran):
-        tr_vals: list[float] = []
-        va_vals: list[float] = []
-        for h in seed_histories:
-            if not h:
-                continue
-            entry = h[ei] if ei < len(h) else h[-1]
-            if entry.get("train_loss") is not None:
-                tr_vals.append(float(entry["train_loss"]))
-            if entry.get("val_loss") is not None:
-                va_vals.append(float(entry["val_loss"]))
-        avg_history.append(
-            {
-                "epoch": ei + 1,
-                "train_loss": round(float(np.mean(tr_vals)), 5) if tr_vals else 0.0,
-                "val_loss": round(float(np.mean(va_vals)), 5) if va_vals else None,
-            }
-        )
-
-    va_entries = [e for e in avg_history if e["val_loss"] is not None]
-    best_avg = min(va_entries, key=lambda e: float(e["val_loss"])) if va_entries else None
+    temperature = _fit_ensemble_temperature(models, t_sva, t_cva, t_yva)
+    avg_history, best_ep_avg, best_val_avg = _aggregate_seed_histories(seed_histories, best_epochs)
     hist_info = {
-        "best_epoch": int(best_avg["epoch"]) if best_avg is not None else (int(round(float(np.mean(best_epochs)))) if best_epochs else 1),
-        "best_val_loss": best_avg["val_loss"] if best_avg is not None else None,
+        "best_epoch": best_ep_avg,
+        "best_val_loss": best_val_avg,
         "temperature": round(temperature, 4),
         "hidden_dim": FOMC_HIDDEN_DIM,
         "dropout": FOMC_DROPOUT,
@@ -2045,12 +2074,6 @@ def train_and_forecast_events_dl(
     Path(eval_path).parent.mkdir(parents=True, exist_ok=True)
     with open(eval_path, "w", encoding="utf-8") as f:
         json.dump(eval_payload, f, indent=2)
-    try:
-        from src.db import record_model_evaluation
-
-        record_model_evaluation("event_walk_forward", eval_payload, model_engine="pytorch_deep_learning")
-    except Exception as exc:  # noqa: BLE001
-        print(f"[DB] Peringatan: gagal simpan model_evaluations: {exc}")
 
     forecasts_payload = {
         "status": "ok",
@@ -2064,14 +2087,36 @@ def train_and_forecast_events_dl(
     Path(forecasts_path).parent.mkdir(parents=True, exist_ok=True)
     with open(forecasts_path, "w", encoding="utf-8") as f:
         json.dump(forecasts_payload, f, indent=2)
+    _persist_forecasts_to_db(forecasts_payload, eval_payload=eval_payload)
+
+    return forecasts_payload
+
+
+def _persist_forecasts_to_db(
+    forecasts_payload: dict[str, Any],
+    eval_payload: dict[str, Any] | None = None,
+    *,
+    mode_label: str = "",
+) -> None:
+    """Persist evaluasi & hasil inferensi event ke PostgreSQL secara non-fatal."""
+    suffix = f" ({mode_label})" if mode_label else ""
+    if eval_payload is not None:
+        try:
+            from src.db import record_model_evaluation
+
+            record_model_evaluation(
+                "event_walk_forward",
+                eval_payload,
+                model_engine=str(eval_payload.get("model_engine") or "pytorch_deep_learning"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[DB] Peringatan: gagal simpan model_evaluations{suffix}: {exc}")
     try:
         from src.db import record_event_forecast_run
 
         record_event_forecast_run(forecasts_payload)
     except Exception as exc:  # noqa: BLE001
-        print(f"[DB] Peringatan: gagal simpan event_forecast_runs: {exc}")
-
-    return forecasts_payload
+        print(f"[DB] Peringatan: gagal simpan event_forecast_runs{suffix}: {exc}")
 
 
 def _load_stage1_models_from_ckpt(
@@ -2299,12 +2344,7 @@ def infer_events_from_checkpoints(
     Path(forecasts_path).parent.mkdir(parents=True, exist_ok=True)
     with open(forecasts_path, "w", encoding="utf-8") as f:
         json.dump(forecasts_payload, f, indent=2)
-    try:
-        from src.db import record_event_forecast_run
-
-        record_event_forecast_run(forecasts_payload)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[DB] Peringatan: gagal simpan event_forecast_runs (fast): {exc}")
+    _persist_forecasts_to_db(forecasts_payload, mode_label="fast")
 
     return forecasts_payload
 

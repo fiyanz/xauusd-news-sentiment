@@ -72,7 +72,12 @@ def run_full_sync(
         if "manifest" in state_out:
             manifest = state_out["manifest"]
             event_forecasts = state_out.get("event_forecasts")
-            sync_status_val = "success" if (event_forecasts or {}).get("status") != "unavailable" else "partial"
+            if err_msg is None:
+                sync_status_val = (
+                    "success"
+                    if (event_forecasts or {}).get("status") != "unavailable"
+                    else "partial"
+                )
         try:
             from src.db import finish_pipeline_run
 

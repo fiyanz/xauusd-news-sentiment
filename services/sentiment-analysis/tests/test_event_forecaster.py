@@ -15,7 +15,12 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.models.dl_architectures import MacroSequenceNet, XauEventResponseNet  # noqa: E402
-from src.models.dl_event_forecaster import XAU_CTX_COLS, infer_events_from_checkpoints  # noqa: E402
+from src.models.dl_event_forecaster import (  # noqa: E402
+    XAU_CTX_COLS,
+    _aggregate_seed_histories,
+    _compute_fomc_class_weights,
+    infer_events_from_checkpoints,
+)
 from src.models.event_forecaster import train_and_forecast_events  # noqa: E402
 from src.models.forecast_archive import export_archive_csv, load_forecast_archive, sync_forecast_archive  # noqa: E402
 from src.process.event_panel import (  # noqa: E402
@@ -580,3 +585,31 @@ def test_fomc_stage1_regularization_and_no_spurious_news_count() -> None:
     best_ep = int(th["best_epoch"])
     best_row = [e for e in th["epochs"] if int(e["epoch"]) == best_ep][0]
     assert float(best_row["val_loss"]) / max(float(best_row["train_loss"]), 1e-6) <= 1.65
+
+
+def test_fomc_class_weights_and_seed_history_carry_forward() -> None:
+    y_int = np.array([1] * 92 + [2] * 20 + [0] * 3, dtype=np.int64)
+    weights = _compute_fomc_class_weights(y_int).numpy()
+    assert weights.shape == (3,)
+    assert abs(float(np.mean(weights)) - 1.0) < 1e-4
+    # Rare cut class (idx 0) must outweigh majority hold class (idx 1)
+    assert weights[0] > weights[2] > weights[1]
+
+    # Seed 0 early-stopped at epoch 2; Seed 1 ran 4 epochs with minimum val_loss at epoch 3
+    seed_histories = [
+        [
+            {"epoch": 1, "train_loss": 1.0, "val_loss": 0.9},
+            {"epoch": 2, "train_loss": 0.8, "val_loss": 0.8},
+        ],
+        [
+            {"epoch": 1, "train_loss": 1.0, "val_loss": 1.1},
+            {"epoch": 2, "train_loss": 0.9, "val_loss": 0.8},
+            {"epoch": 3, "train_loss": 0.7, "val_loss": 0.6},
+            {"epoch": 4, "train_loss": 0.6, "val_loss": 0.7},
+        ],
+    ]
+    avg_hist, best_ep, best_val = _aggregate_seed_histories(seed_histories, best_epochs=[2, 3])
+    assert len(avg_hist) == 4
+    # Epoch 3 averages (0.8 + 0.6)/2 = 0.7, Epoch 4 averages (0.8 + 0.7)/2 = 0.75
+    assert best_ep == 3
+    assert best_val == 0.7

@@ -16,6 +16,21 @@ import {
   type Tone,
 } from "./dock-ui";
 
+function safeExternalUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export interface NewsArticleItem {
   id: string;
   url: string;
@@ -327,21 +342,24 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
                           ))}
                         </div>
 
-                        {art.url ? (
-                          <a
-                            href={art.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="group inline-flex items-start gap-1 text-xs font-medium text-ex-text hover:text-ex-blue leading-snug select-text break-words transition-colors"
-                          >
-                            <span>{art.title}</span>
-                            <ExternalLink className="w-3 h-3 mt-0.5 shrink-0 opacity-0 group-hover:opacity-80 transition-opacity" />
-                          </a>
-                        ) : (
-                          <p className="text-xs font-medium text-ex-text leading-snug select-text break-words">
-                            {art.title}
-                          </p>
-                        )}
+                        {(() => {
+                          const safeUrl = safeExternalUrl(art.url);
+                          return safeUrl ? (
+                            <a
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="group inline-flex items-start gap-1 text-xs font-medium text-ex-text hover:text-ex-blue leading-snug select-text break-words transition-colors"
+                            >
+                              <span>{art.title}</span>
+                              <ExternalLink className="w-3 h-3 mt-0.5 shrink-0 opacity-0 group-hover:opacity-80 transition-opacity" />
+                            </a>
+                          ) : (
+                            <p className="text-xs font-medium text-ex-text leading-snug select-text break-words">
+                              {art.title}
+                            </p>
+                          );
+                        })()}
 
                         {showSummary && art.summary && (
                           <p className="text-[11px] text-ex-muted line-clamp-2 leading-relaxed select-text">

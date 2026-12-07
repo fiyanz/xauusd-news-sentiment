@@ -5,6 +5,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { queryPipelineRunsFromDb } from "@repo/database";
 import { createHttpSentimentPeer, type SentimentPeerPort } from "@repo/financial-clients";
+import { verifyPipelineToken } from "./pipeline-auth.js";
 
 const pipelineRoutes: FastifyPluginAsync<{ sentimentPeer?: SentimentPeerPort }> = async (
   fastify,
@@ -14,43 +15,44 @@ const pipelineRoutes: FastifyPluginAsync<{ sentimentPeer?: SentimentPeerPort }> 
 
   fastify.get<{ Querystring: { limit?: string } }>(
     "/api/v1/pipeline/runs",
-    async (request) => {
+    async (request, reply) => {
       const rawLimit = request.query?.limit;
       const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 20;
-      const runs = await queryPipelineRunsFromDb(
-        Number.isFinite(parsedLimit) ? parsedLimit : 20
-      );
-      return {
-        status: "ok",
-        count: runs.length,
-        runs,
-      };
+      try {
+        const rows = await queryPipelineRunsFromDb(
+          Number.isFinite(parsedLimit) ? parsedLimit : 20
+        );
+        const runs = rows.map((r) => ({
+          id: r.id,
+          runType: r.runType,
+          triggerSource: r.triggerSource,
+          status: r.status,
+          startedAt: r.startedAt,
+          finishedAt: r.finishedAt,
+          durationMs: r.durationMs,
+          summaryJson: r.summaryJson,
+          hasError: Boolean(r.errorMessage),
+        }));
+        return {
+          status: "ok",
+          count: runs.length,
+          runs,
+        };
+      } catch (err) {
+        request.log.error(err, "Gagal query pipeline_runs dari PostgreSQL");
+        return reply.status(503).send({
+          status: "unavailable",
+          count: 0,
+          runs: [],
+          reason: "Riwayat pipeline sementara tidak tersedia.",
+        });
+      }
     }
   );
 
   fastify.post("/api/v1/pipeline/sync", async (request, reply) => {
-    const syncToken = process.env.PIPELINE_SYNC_TOKEN || "";
-    if (!syncToken) {
-      return reply.status(503).send({
-        statusCode: 503,
-        status: "disabled",
-        error: "Service Unavailable",
-        reason:
-          "PIPELINE_SYNC_TOKEN tidak diset; endpoint sync dinonaktifkan untuk mencegah penyalahgunaan.",
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    const rawToken = request.headers["x-pipeline-token"];
-    const providedToken = Array.isArray(rawToken) ? undefined : rawToken;
-    if (providedToken !== syncToken) {
-      return reply.status(401).send({
-        statusCode: 401,
-        status: "unauthorized",
-        error: "Unauthorized",
-        reason: "Header x-pipeline-token tidak valid.",
-        timestamp: new Date().toISOString(),
-      });
+    if (!verifyPipelineToken(request, reply)) {
+      return;
     }
 
     const res = await sentimentPeer.triggerSync({ timeoutMs: 10_000 });

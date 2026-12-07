@@ -20,6 +20,7 @@ import IndicatorPicker from "../components/indicator-picker";
 import NewsPanel from "../components/news-panel";
 import AgentPanel from "../components/agent-panel";
 import EventForecastPanel from "../components/event-forecast-panel";
+import AgendaImpactPill from "../components/agenda-impact-pill";
 import type { EventForecastBundleResponse } from "@repo/types";
 import { activeSessions } from "../lib/sessions";
 import dynamic from "next/dynamic";
@@ -113,16 +114,6 @@ function formatWibAndUtcFromEpoch(dateUtc?: number, dateStr?: string | null, tim
     wib: `${formatDateId(dateStr)} ${timeUtcStr ? `· ${timeUtcStr}` : ""}`.trim(),
     utc: timeUtcStr ?? "",
   };
-}
-
-function formatWibChipFromIso(raw: string | null | undefined): string {
-  if (!raw) return "--";
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return "--";
-  const wib = new Date(d.getTime() + 7 * 3600_000);
-  const dd = String(wib.getUTCDate()).padStart(2, "0");
-  const mon = BULAN_ID[wib.getUTCMonth()] ?? "";
-  return `${dd} ${mon} · ${wib.toISOString().slice(11, 16)} WIB`;
 }
 
 function formatIsoShortUtc(raw: string | null | undefined): string {
@@ -581,9 +572,9 @@ export default function MarketTradingTerminal() {
   const handleRefreshEventForecasts = useCallback(async () => {
     setRefreshingForecasts(true);
     try {
-      const res = await fetch("/api/v1/analytics/event-forecasts/refresh", {
+      const res = await fetch("/api/v1/analytics/event-forecasts/refresh?fast=true", {
         method: "POST",
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(30_000),
       });
       if (res.ok) {
         const ef = (await res.json()) as EventForecastBundleResponse;
@@ -812,67 +803,15 @@ export default function MarketTradingTerminal() {
           </span>
         </div>
 
-        {eventForecasts?.next_primary_event && (() => {
-          const ev = eventForecasts.next_primary_event;
-          const rangePips =
-            ev.xau_impact.predicted_release_range_pips ??
-            ev.xau_impact.typical_release_range_pips ??
-            0;
-          const rangeUsd = ev.xau_impact.predicted_release_range_usd ?? rangePips / 10;
-          const volReg = ev.xau_impact.volatility_regime;
-          const bias = ev.xau_impact.expected_bias;
-          const rangeToneClass =
-            volReg === "TINGGI"
-              ? "text-ex-red"
-              : volReg === "SEDANG" || volReg === "NORMAL"
-              ? "text-ex-yellow"
-              : "text-ex-text";
-          return (
-            <div className="order-3 2xl:order-2 w-full 2xl:w-auto flex items-center min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveBottomTab("ai-intel");
-                  setDockCollapsed(false);
-                }}
-                title="Klik untuk detail probabilitas Stage 1 & 3 skenario XAU/USD Stage 2"
-                className="w-full 2xl:w-auto overflow-x-auto dock-scroll inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-ex-bg border border-ex-border text-[11px] sm:text-xs hover:border-ex-muted/40 transition-colors tabular-nums whitespace-nowrap"
-              >
-                <span className="text-ex-muted shrink-0">Agenda</span>
-                <span className="font-semibold text-ex-text shrink-0">
-                  {ev.event_code.toUpperCase()} · {formatWibChipFromIso(ev.release_timestamp_utc)}
-                </span>
-                <span className="text-ex-border shrink-0">|</span>
-                <span className={`font-semibold shrink-0 ${rangeToneClass}`}>
-                  Potensi Gerak ~${rangeUsd.toFixed(1)} ({Math.round(rangePips)}p)
-                </span>
-                {(bias === "BULLISH" || bias === "BEARISH") && (
-                  <span
-                    className={`font-semibold shrink-0 ${
-                      bias === "BULLISH" ? "text-ex-blue" : "text-ex-red"
-                    }`}
-                  >
-                    · Bias {bias === "BULLISH" ? "NAIK" : "TURUN"}
-                  </span>
-                )}
-                {volReg ? (
-                  <span
-                    className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                      volReg === "TINGGI"
-                        ? "bg-ex-red/15 text-ex-red"
-                        : volReg === "RENDAH"
-                        ? "bg-white/[0.06] text-ex-muted"
-                        : "bg-ex-yellow/15 text-ex-yellow"
-                    }`}
-                    title="Regime volatilitas 1 jam rilis lintas 4 event"
-                  >
-                    Vol {volReg}
-                  </span>
-                ) : null}
-              </button>
-            </div>
-          );
-        })()}
+        {eventForecasts?.next_primary_event && (
+          <AgendaImpactPill
+            event={eventForecasts.next_primary_event}
+            onSelect={() => {
+              setActiveBottomTab("ai-intel");
+              setDockCollapsed(false);
+            }}
+          />
+        )}
       </header>
 
       {/* Area kerja utama: kolom kiri (chart + dock) dan right slide drawer AI Agent */}

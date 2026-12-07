@@ -8,6 +8,7 @@
  * Mempertahankan pola retry 1x untuk idle disconnect TiDB Cloud PG seperti
  * `candle-adapter.ts`.
  */
+import { setTimeout as sleep } from "node:timers/promises";
 import { and, desc, eq, inArray, asc, type SQL } from "drizzle-orm";
 import { db } from "./index.js";
 import {
@@ -20,7 +21,12 @@ import {
 } from "./schema.js";
 
 const RETRY_DELAY_MS = 150;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function clampPositiveInt(value: number | undefined, fallback: number, max: number): number {
+  const candidate = value ?? fallback;
+  if (!Number.isFinite(candidate)) return fallback;
+  return Math.min(max, Math.max(1, Math.trunc(candidate)));
+}
 
 async function withDbRetry<T>(fn: () => Promise<T>): Promise<T> {
   try {
@@ -129,17 +135,10 @@ export async function queryLatestEventForecastsFromDb(): Promise<DbEventForecast
 
   if (recentRuns.length === 0) return null;
 
-  const dedupedByEvent = new Map<string, typeof recentRuns[number]>();
+  // `recentRuns` sudah terurut `generatedAt DESC`, sehingga kemunculan pertama
+  // per `eventCode` otomatis mewakili batch inferensi terbaru per event.
+  const latestByCode = new Map<string, (typeof recentRuns)[number]>();
   for (const row of recentRuns) {
-    const key = `${row.eventCode.toLowerCase()}::${row.releaseDate}`;
-    if (!dedupedByEvent.has(key)) {
-      dedupedByEvent.set(key, row);
-    }
-  }
-
-  // Keep only the latest release_date per eventCode so past graded batches aren't mixed
-  const latestByCode = new Map<string, typeof recentRuns[number]>();
-  for (const row of dedupedByEvent.values()) {
     const code = row.eventCode.toLowerCase();
     if (!latestByCode.has(code)) {
       latestByCode.set(code, row);
@@ -182,7 +181,7 @@ export async function queryEventForecastHistoryFromDb(
     limit?: number;
   } = {}
 ) {
-  const safeLimit = Math.min(200, Math.max(1, options.limit ?? 50));
+  const safeLimit = clampPositiveInt(options.limit, 50, 200);
   const conditions: SQL[] = [];
   if (options.eventCode && options.eventCode.trim() && options.eventCode !== "all") {
     conditions.push(eq(eventForecastRuns.eventCode, options.eventCode.trim().toLowerCase()));
@@ -207,7 +206,7 @@ export async function queryMacroDailyFromDb(
     limitDays?: number;
   } = {}
 ) {
-  const safeDays = Math.min(5000, Math.max(1, options.limitDays ?? 365));
+  const safeDays = clampPositiveInt(options.limitDays, 365, 5000);
   const codes = options.seriesCodes?.filter((c) => c.trim().length > 0);
   const seriesCount = codes && codes.length > 0 ? codes.length : 7;
 
@@ -226,7 +225,7 @@ export async function queryMacroDailyFromDb(
 }
 
 export async function queryPipelineRunsFromDb(limit: number = 20) {
-  const safeLimit = Math.min(100, Math.max(1, limit));
+  const safeLimit = clampPositiveInt(limit, 20, 100);
   return withDbRetry(() =>
     db
       .select()

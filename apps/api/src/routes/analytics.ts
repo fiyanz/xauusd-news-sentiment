@@ -19,12 +19,18 @@ import {
   createPrefetchedStudyCandleDbPort,
   fetchEventStudyCandlesFromDb,
 } from "../market/study-candles.js";
+import { verifyPipelineToken } from "./pipeline-auth.js";
+
+const DEFAULT_FAST_REFRESH_COOLDOWN_MS = 30_000;
 
 const analyticsRoutes: FastifyPluginAsync<{
   client: FinancialClient;
   sentimentPeer?: SentimentPeerPort;
-}> = async (fastify, { client, sentimentPeer: injectedPeer }) => {
+  fastRefreshCooldownMs?: number;
+}> = async (fastify, { client, sentimentPeer: injectedPeer, fastRefreshCooldownMs }) => {
   const sentimentPeer = injectedPeer ?? createHttpSentimentPeer();
+  const cooldownMs = fastRefreshCooldownMs ?? DEFAULT_FAST_REFRESH_COOLDOWN_MS;
+  let lastFastRefreshAtMs = 0;
 
   fastify.get<{ Params: { eventCode: string } }>(
     "/api/v1/analytics/event-study/:eventCode",
@@ -145,20 +151,31 @@ const analyticsRoutes: FastifyPluginAsync<{
 
   fastify.get<{
     Querystring: { event_code?: string; release_date?: string; limit?: string };
-  }>("/api/v1/analytics/event-forecasts/history", async (request) => {
+  }>("/api/v1/analytics/event-forecasts/history", async (request, reply) => {
     const q = request.query ?? {};
     const parsedLimit = q.limit ? Number.parseInt(q.limit, 10) : 50;
-    const records = await queryEventForecastHistoryFromDb({
-      eventCode: q.event_code,
-      releaseDate: q.release_date,
-      limit: Number.isFinite(parsedLimit) ? parsedLimit : 50,
-    });
-    return {
-      status: "ok",
-      count: records.length,
-      records,
-      disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-    };
+    try {
+      const records = await queryEventForecastHistoryFromDb({
+        eventCode: q.event_code,
+        releaseDate: q.release_date,
+        limit: Number.isFinite(parsedLimit) ? parsedLimit : 50,
+      });
+      return {
+        status: "ok",
+        count: records.length,
+        records,
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      };
+    } catch (err) {
+      request.log.error(err, "Gagal query histori event forecasts dari PostgreSQL");
+      return reply.status(503).send({
+        status: "unavailable",
+        count: 0,
+        records: [],
+        reason: "Histori proyeksi event sementara tidak tersedia.",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      });
+    }
   });
 
   fastify.get<{ Params: { eventCode: string } }>(
@@ -247,13 +264,43 @@ const analyticsRoutes: FastifyPluginAsync<{
   fastify.post<{ Querystring: { fast?: string } }>(
     "/api/v1/analytics/event-forecasts/refresh",
     async (request, reply) => {
-      const fast = request.query?.fast === "true" || request.query?.fast === "1";
-      const res = await sentimentPeer.refreshEventForecasts({ fast, timeoutMs: 120_000 });
+      const fast = !(request.query?.fast === "false" || request.query?.fast === "0");
+      if (!fast) {
+        if (
+          !verifyPipelineToken(
+            request,
+            reply,
+            "PIPELINE_SYNC_TOKEN tidak diset; retrain penuh dinonaktifkan."
+          )
+        ) {
+          return;
+        }
+      } else {
+        const now = Date.now();
+        const elapsed = now - lastFastRefreshAtMs;
+        if (lastFastRefreshAtMs > 0 && cooldownMs > 0 && elapsed < cooldownMs) {
+          return reply.status(429).send({
+            status: "rate_limited",
+            reason: "Refresh cepat baru saja dijalankan; coba lagi beberapa detik lagi.",
+            retryAfterSec: Math.ceil((cooldownMs - elapsed) / 1000),
+            disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+          });
+        }
+        lastFastRefreshAtMs = now;
+      }
+
+      const res = await sentimentPeer.refreshEventForecasts({
+        fast,
+        timeoutMs: fast ? 30_000 : 120_000,
+      });
       if (res.ok) {
         return {
           ...res.data,
           disclaimer: COMPLIANCE_DISCLAIMER_FR10,
         };
+      }
+      if (fast && res.status === 503) {
+        lastFastRefreshAtMs = 0;
       }
       return reply.status(res.status).send({
         ...(res.payload ?? { reason: res.reason }),

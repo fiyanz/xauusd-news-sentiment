@@ -8,6 +8,7 @@
  *   retry backoff 4x pada transient error, serta guard provenance (hanya baris
  *   `deriv-cfd` yang boleh melakukan `refresh` menimpa baris lama).
  */
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Timeframe } from "@repo/types";
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { db } from "./index.js";
@@ -42,7 +43,6 @@ export interface DrizzleWriteCandleRow {
 
 const BATCH_SIZE = 500;
 const WRITE_MAX_ATTEMPTS = 4;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function createDrizzleCandleReader(symbol = "XAUUSD") {
   return {

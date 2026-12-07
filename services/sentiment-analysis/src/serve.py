@@ -14,6 +14,7 @@ Jalankan dari direktori service:
 """
 
 from contextlib import asynccontextmanager
+import hmac
 import json
 import os
 import threading
@@ -21,7 +22,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
@@ -56,6 +57,25 @@ def _now_utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _verify_pipeline_token(request: Request, *, require_configured: bool) -> JSONResponse | None:
+    """Verifikasi header `x-pipeline-token` secara constant-time untuk operasi mutasi berat."""
+    expected = os.environ.get("PIPELINE_SYNC_TOKEN", "").strip()
+    if not expected:
+        if require_configured:
+            return JSONResponse(
+                {"status": "disabled", "reason": "PIPELINE_SYNC_TOKEN tidak diset; operasi ini dinonaktifkan."},
+                status_code=503,
+            )
+        return None
+    provided = (request.headers.get("x-pipeline-token") or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        return JSONResponse(
+            {"status": "unauthorized", "reason": "Header x-pipeline-token tidak valid."},
+            status_code=401,
+        )
+    return None
+
+
 def _read_json_or_503(path: Path, missing_reason: str, error_prefix: str) -> JSONResponse:
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -63,8 +83,9 @@ def _read_json_or_503(path: Path, missing_reason: str, error_prefix: str) -> JSO
     except FileNotFoundError:
         return JSONResponse({"status": "unavailable", "reason": missing_reason}, status_code=503)
     except (OSError, json.JSONDecodeError) as exc:
+        print(f"[Serve] {error_prefix}: {type(exc).__name__}: {exc}")
         return JSONResponse(
-            {"status": "unavailable", "reason": f"{error_prefix}: {exc}"},
+            {"status": "unavailable", "reason": error_prefix},
             status_code=503,
         )
     return JSONResponse(payload)
@@ -126,7 +147,7 @@ def _run_sync_background() -> None:
     try:
         from src.pipeline.sync import run_full_sync
 
-        run_full_sync(write_prediction=True)
+        run_full_sync(write_prediction=True, trigger_source="api")
         result = "success"
     except Exception as exc:  # noqa: BLE001 - error apa pun harus tercatat, bukan men-crash service
         error = f"{type(exc).__name__}: {exc}"
@@ -213,7 +234,8 @@ def _load_event_forecasts_with_db_fallback() -> tuple[dict | None, str | None]:
             pass
         if isinstance(exc, FileNotFoundError):
             return None, "upcoming_event_forecasts.json belum ada; jalankan event forecaster terlebih dahulu."
-        return None, f"gagal membaca proyeksi event: {exc}"
+        print(f"[Serve] gagal membaca proyeksi event: {type(exc).__name__}: {exc}")
+        return None, "gagal membaca proyeksi event"
 
 
 @app.get("/events/forecasts")
@@ -233,8 +255,9 @@ def event_forecasts_history(event_code: str | None = None, limit: int = 50):
 
         rows = load_event_forecast_history(event_code=event_code, limit=limit)
     except Exception as exc:  # noqa: BLE001
+        print(f"[Serve] gagal membaca histori prediksi: {type(exc).__name__}: {exc}")
         return JSONResponse(
-            {"status": "unavailable", "reason": f"gagal membaca histori prediksi: {exc}"},
+            {"status": "unavailable", "reason": "gagal membaca histori prediksi dari database"},
             status_code=503,
         )
     return JSONResponse({"status": "ok", "count": len(rows), "records": rows})
@@ -318,8 +341,12 @@ def event_archive(
 
 
 @app.post("/events/forecast/refresh")
-def refresh_event_forecasts(fast: bool = False):
+def refresh_event_forecasts(request: Request, fast: bool = True):
     """Jalankan ulang Pre-Event Forecaster + Direct XAU/USD Impact secara sinkron."""
+    if not fast:
+        auth_err = _verify_pipeline_token(request, require_configured=True)
+        if auth_err is not None:
+            return auth_err
     if not _sync_lock.acquire(blocking=False):
         return JSONResponse({"status": "busy", "reason": "Sync lain sedang berjalan."}, status_code=409)
     started_mono = time.monotonic()
@@ -348,8 +375,9 @@ def refresh_event_forecasts(fast: bool = False):
         return JSONResponse(res)
     except Exception as exc:  # noqa: BLE001
         err_msg = f"{type(exc).__name__}: {exc}"
+        print(f"[Serve] /events/forecast/refresh gagal: {err_msg}")
         return JSONResponse(
-            {"status": "unavailable", "reason": err_msg},
+            {"status": "unavailable", "reason": "Gagal memperbarui proyeksi event; cek log server."},
             status_code=503,
         )
     finally:
@@ -399,8 +427,11 @@ def predict_news(req: PredictNewsRequest):
 
 
 @app.post("/calendar/refresh")
-def refresh_calendar(force_refresh: bool = True):
+def refresh_calendar(request: Request, force_refresh: bool = True):
     """Refresh ringan kalender ekonomi BLS/FRED tanpa menunggu full pipeline sync."""
+    auth_err = _verify_pipeline_token(request, require_configured=False)
+    if auth_err is not None:
+        return auth_err
     if not _sync_lock.acquire(blocking=False):
         return JSONResponse({"status": "busy", "reason": "Sync lain sedang berjalan."}, status_code=409)
     try:
@@ -430,8 +461,9 @@ def refresh_calendar(force_refresh: bool = True):
             "simulated_events": int(len(df) - n_real),
         }
     except Exception as exc:  # noqa: BLE001
+        print(f"[Serve] /calendar/refresh gagal: {type(exc).__name__}: {exc}")
         return JSONResponse(
-            {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"},
+            {"status": "unavailable", "reason": "Gagal memperbarui kalender ekonomi; cek log server."},
             status_code=503,
         )
     finally:

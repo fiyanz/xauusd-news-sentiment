@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlparse
 
 import pandas as pd
 
@@ -38,7 +39,6 @@ except ImportError:  # pragma: no cover - fallback saat environment belum uv syn
     Jsonb = None  # type: ignore[assignment]
 
 BATCH_SIZE = 150
-NEWS_BATCH_SIZE = 100
 
 CANONICAL_EVENT_TYPES: dict[str, tuple[str, str, float]] = {
     "NFP": ("Non-Farm Employment Change (NFP)", "HIGH", 0.055),
@@ -185,6 +185,30 @@ def _clean_str(val: Any) -> str | None:
     return s
 
 
+def _clean_bool(val: Any) -> bool:
+    if val is None or isinstance(val, bool):
+        return bool(val) if val is not None else False
+    if isinstance(val, float) and not math.isfinite(val):
+        return False
+    if isinstance(val, (int, float)):
+        return bool(int(val))
+    return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _sanitize_http_url(val: Any) -> str | None:
+    """Izinkan hanya URL HTTP/HTTPS valid dengan host; tolak skema berbahaya (javascript:, data:, dll.)."""
+    cleaned = _clean_str(val)
+    if not cleaned:
+        return None
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    return cleaned
+
+
 def _parse_ts(val: Any) -> datetime | None:
     s = _clean_str(val)
     if not s:
@@ -239,6 +263,39 @@ def make_release_id(event_code: str, event_name: str, release_date_utc: int) -> 
 # ---------------------------------------------------------------------------
 
 
+def _extract_series_observation(
+    rec: pd.Series,
+    obs_date: str,
+    prefix: str,
+    row_sim: bool,
+    macro_status: str,
+) -> dict[str, Any] | None:
+    """Ekstrak satu observasi seri makro harian (skip jika seluruh nilai NaN)."""
+    raw_close = _clean_float(rec.get(f"{prefix}_raw_close"))
+    close = _clean_float(rec.get(f"{prefix}_close"))
+    delta_1d = _clean_float(rec.get(f"{prefix}_delta_1d"))
+    if delta_1d is None:
+        delta_1d = _clean_float(rec.get(f"macro_{prefix}_delta1d"))
+    delta_5d = _clean_float(rec.get(f"{prefix}_delta_5d"))
+    if delta_5d is None:
+        delta_5d = _clean_float(rec.get(f"macro_{prefix}_delta5d"))
+    lag_1d = _clean_float(rec.get(f"macro_{prefix}_lag1d"))
+    if all(v is None for v in (raw_close, close, delta_1d, delta_5d, lag_1d)):
+        return None
+    series_sim = bool(int(_clean_float(rec.get(f"{prefix}_is_simulated")) or 0))
+    return {
+        "obs_date": obs_date,
+        "series_code": prefix,
+        "raw_close": raw_close,
+        "close": close,
+        "delta_1d": delta_1d,
+        "delta_5d": delta_5d,
+        "lag_1d": lag_1d,
+        "is_simulated": series_sim or row_sim,
+        "source": f"macro_pipeline:{macro_status}",
+    }
+
+
 def melt_macro_daily_df(df: pd.DataFrame) -> list[dict[str, Any]]:
     """Normalisasi DataFrame macro_context menjadi baris `(obs_date, series_code)`.
 
@@ -258,35 +315,14 @@ def melt_macro_daily_df(df: pd.DataFrame) -> list[dict[str, Any]]:
         macro_status = _clean_str(rec.get("macro_status")) or "ok"
 
         for prefix in DAILY_SERIES_PREFIXES:
-            raw_close = _clean_float(rec.get(f"{prefix}_raw_close"))
-            close = _clean_float(rec.get(f"{prefix}_close"))
-            delta_1d = _clean_float(rec.get(f"{prefix}_delta_1d"))
-            if delta_1d is None:
-                delta_1d = _clean_float(rec.get(f"macro_{prefix}_delta1d"))
-            delta_5d = _clean_float(rec.get(f"{prefix}_delta_5d"))
-            if delta_5d is None:
-                delta_5d = _clean_float(rec.get(f"macro_{prefix}_delta5d"))
-            lag_1d = _clean_float(rec.get(f"macro_{prefix}_lag1d"))
-            if all(v is None for v in (raw_close, close, delta_1d, delta_5d, lag_1d)):
-                continue
-            series_sim = bool(int(_clean_float(rec.get(f"{prefix}_is_simulated")) or 0))
-            rows.append(
-                {
-                    "obs_date": obs_date,
-                    "series_code": prefix,
-                    "raw_close": raw_close,
-                    "close": close,
-                    "delta_1d": delta_1d,
-                    "delta_5d": delta_5d,
-                    "lag_1d": lag_1d,
-                    "is_simulated": series_sim or row_sim,
-                    "source": f"macro_pipeline:{macro_status}",
-                }
-            )
+            obs = _extract_series_observation(rec, obs_date, prefix, row_sim, macro_status)
+            if obs is not None:
+                rows.append(obs)
 
         ff_rate = _clean_float(rec.get("fedfunds_implied_rate"))
         ff_delta5d = _clean_float(rec.get("fedfunds_implied_rate_delta_5d"))
         if ff_rate is not None or ff_delta5d is not None:
+            zq_sim = bool(int(_clean_float(rec.get("zq_is_simulated")) or 0))
             rows.append(
                 {
                     "obs_date": obs_date,
@@ -296,7 +332,7 @@ def melt_macro_daily_df(df: pd.DataFrame) -> list[dict[str, Any]]:
                     "delta_1d": None,
                     "delta_5d": ff_delta5d,
                     "lag_1d": ff_rate,
-                    "is_simulated": bool(int(_clean_float(rec.get("zq_is_simulated")) or 0)) or row_sim,
+                    "is_simulated": zq_sim or row_sim,
                     "source": f"derived_zq:{macro_status}",
                 }
             )
@@ -368,13 +404,15 @@ def filter_mutable_archive_rows(
 # ---------------------------------------------------------------------------
 
 
-def upsert_economic_calendar_df(df: pd.DataFrame) -> dict[str, int]:
-    """Upsert `event_types` + `economic_releases` + catat revisi `economic_release_revisions`."""
-    if not is_db_configured() or df is None or df.empty:
-        return {"event_types": 0, "releases": 0, "revisions": 0}
+def _prepare_calendar_records(
+    df: pd.DataFrame,
+    now_sec: int,
+) -> tuple[list[tuple[Any, ...]], list[dict[str, Any]]]:
+    """Bangun tuple `event_types` unik & list `economic_releases` ter-dedupe (offline/pure)."""
+    if df is None or df.empty:
+        return [], []
 
-    now_sec = int(time.time())
-    release_rows: list[dict[str, Any]] = []
+    deduped_releases: dict[str, dict[str, Any]] = {}
     event_types_map: dict[str, tuple[str, str, str, str, str, float, int]] = {}
 
     for _, rec in df.iterrows():
@@ -404,35 +442,97 @@ def upsert_economic_calendar_df(df: pd.DataFrame) -> dict[str, int]:
                 now_sec,
             )
 
-        release_rows.append(
-            {
-                "id": rel_id,
-                "event_type_id": evt_id,
-                "release_date_utc": ts_sec,
-                "actual": _clean_float(rec.get("actual")),
-                "forecast": _clean_float(rec.get("forecast")),
-                "previous": _clean_float(rec.get("previous")),
-                "surprise_val": _clean_float(rec.get("surprise_val")),
-                "z_score": _clean_float(rec.get("z_score")),
-                "event_name": event_name,
-                "currency": currency,
-                "impact": impact,
-                "historical_std_dev": std_dev,
-                "source": _clean_str(rec.get("source")),
-                "forecast_source": _clean_str(rec.get("forecast_source")),
-                "surprise_method": _clean_str(rec.get("surprise_method")),
-                "is_simulated": bool(rec.get("is_simulated"))
-                if rec.get("is_simulated") is not None
-                and not (isinstance(rec.get("is_simulated"), float) and math.isnan(rec.get("is_simulated")))
-                else False,
-            }
-        )
+        deduped_releases[rel_id] = {
+            "id": rel_id,
+            "event_type_id": evt_id,
+            "release_date_utc": ts_sec,
+            "actual": _clean_float(rec.get("actual")),
+            "forecast": _clean_float(rec.get("forecast")),
+            "previous": _clean_float(rec.get("previous")),
+            "surprise_val": _clean_float(rec.get("surprise_val")),
+            "z_score": _clean_float(rec.get("z_score")),
+            "event_name": event_name,
+            "currency": currency,
+            "impact": impact,
+            "historical_std_dev": std_dev,
+            "source": _clean_str(rec.get("source")),
+            "forecast_source": _clean_str(rec.get("forecast_source")),
+            "surprise_method": _clean_str(rec.get("surprise_method")),
+            "is_simulated": _clean_bool(rec.get("is_simulated")),
+        }
 
-    # Dedupe by release id keeping last occurrence in df
-    deduped_map = {r["id"]: r for r in release_rows}
-    deduped_rows = list(deduped_map.values())
+    return list(event_types_map.values()), list(deduped_releases.values())
+
+
+def _detect_calendar_revisions(
+    conn: "psycopg.Connection[Any]",
+    deduped_rows: list[dict[str, Any]],
+) -> list[tuple[Any, ...]]:
+    """Bandingkan rilis baru vs state DB untuk mencatat perubahan `actual` / `forecast`."""
+    existing_by_id: dict[str, tuple[float | None, float | None]] = {}
+    ids = [r["id"] for r in deduped_rows]
+    with conn.cursor() as cur:
+        for start in range(0, len(ids), BATCH_SIZE):
+            cur.execute(
+                "SELECT id, actual, forecast FROM economic_releases WHERE id = ANY(%s)",
+                (ids[start : start + BATCH_SIZE],),
+            )
+            for row in cur.fetchall():
+                existing_by_id[str(row[0])] = (_clean_float(row[1]), _clean_float(row[2]))
+
+    revisions: list[tuple[Any, ...]] = []
+    for r in deduped_rows:
+        prev_state = existing_by_id.get(r["id"])
+        if prev_state is None:
+            continue
+        old_act, old_fc = prev_state
+        act_changed = r["actual"] is not None and (old_act is None or abs(old_act - r["actual"]) > 1e-6)
+        fc_changed = r["forecast"] is not None and (old_fc is None or abs(old_fc - r["forecast"]) > 1e-6)
+        if act_changed or fc_changed:
+            revisions.append(
+                (
+                    f"rev-{uuid.uuid4()}",
+                    r["id"],
+                    r["actual"],
+                    r["forecast"],
+                    r["previous"],
+                    r["source"],
+                    r["forecast_source"],
+                )
+            )
+    return revisions
+
+
+def upsert_economic_calendar_df(df: pd.DataFrame) -> dict[str, int]:
+    """Upsert `event_types` + `economic_releases` + catat revisi `economic_release_revisions`."""
+    if not is_db_configured() or df is None or df.empty:
+        return {"event_types": 0, "releases": 0, "revisions": 0}
+
+    event_type_tuples, deduped_rows = _prepare_calendar_records(df, int(time.time()))
     if not deduped_rows:
         return {"event_types": 0, "releases": 0, "revisions": 0}
+
+    rel_tuples = [
+        (
+            r["id"],
+            r["event_type_id"],
+            r["release_date_utc"],
+            r["actual"],
+            r["forecast"],
+            r["previous"],
+            r["surprise_val"],
+            r["z_score"],
+            r["event_name"],
+            r["currency"],
+            r["impact"],
+            r["historical_std_dev"],
+            r["source"],
+            r["forecast_source"],
+            r["surprise_method"],
+            r["is_simulated"],
+        )
+        for r in deduped_rows
+    ]
 
     def _op(conn: "psycopg.Connection[Any]") -> dict[str, int]:
         et_count = _execute_multi_values(
@@ -440,73 +540,10 @@ def upsert_economic_calendar_df(df: pd.DataFrame) -> dict[str, int]:
             "INSERT INTO event_types (id, code, name, country, impact, historical_std_dev, created_at)",
             7,
             "ON CONFLICT (id) DO NOTHING",
-            list(event_types_map.values()),
+            event_type_tuples,
             batch_size=50,
         )
-
-        # Fetch existing rows in chunks to detect genuine actual/forecast revisions
-        existing_by_id: dict[str, tuple[float | None, float | None, float | None]] = {}
-        ids = [r["id"] for r in deduped_rows]
-        with conn.cursor() as cur:
-            for start in range(0, len(ids), BATCH_SIZE):
-                chunk = ids[start : start + BATCH_SIZE]
-                cur.execute(
-                    "SELECT id, actual, forecast, previous FROM economic_releases WHERE id = ANY(%s)",
-                    (chunk,),
-                )
-                for row in cur.fetchall():
-                    existing_by_id[str(row[0])] = (
-                        _clean_float(row[1]),
-                        _clean_float(row[2]),
-                        _clean_float(row[3]),
-                    )
-
-        revisions: list[tuple[Any, ...]] = []
-        for r in deduped_rows:
-            prev_state = existing_by_id.get(r["id"])
-            if prev_state is None:
-                continue
-            old_act, old_fc, _old_prev = prev_state
-            act_changed = r["actual"] is not None and (
-                old_act is None or abs(old_act - r["actual"]) > 1e-6
-            )
-            fc_changed = r["forecast"] is not None and (
-                old_fc is None or abs(old_fc - r["forecast"]) > 1e-6
-            )
-            if act_changed or fc_changed:
-                revisions.append(
-                    (
-                        f"rev-{uuid.uuid4()}",
-                        r["id"],
-                        r["actual"],
-                        r["forecast"],
-                        r["previous"],
-                        r["source"],
-                        r["forecast_source"],
-                    )
-                )
-
-        rel_tuples = [
-            (
-                r["id"],
-                r["event_type_id"],
-                r["release_date_utc"],
-                r["actual"],
-                r["forecast"],
-                r["previous"],
-                r["surprise_val"],
-                r["z_score"],
-                r["event_name"],
-                r["currency"],
-                r["impact"],
-                r["historical_std_dev"],
-                r["source"],
-                r["forecast_source"],
-                r["surprise_method"],
-                r["is_simulated"],
-            )
-            for r in deduped_rows
-        ]
+        revisions = _detect_calendar_revisions(conn, deduped_rows)
         rel_count = _execute_multi_values(
             conn,
             """
@@ -537,7 +574,6 @@ def upsert_economic_calendar_df(df: pd.DataFrame) -> dict[str, int]:
             """.strip(),
             rel_tuples,
         )
-
         rev_count = _execute_multi_values(
             conn,
             "INSERT INTO economic_release_revisions (id, release_id, actual, forecast, previous, source, forecast_source)",
@@ -742,7 +778,7 @@ def upsert_news_articles(articles: list[dict[str, Any]]) -> int:
     seen_ids: set[str] = set()
     tuples: list[tuple[Any, ...]] = []
     for art in articles:
-        url = _clean_str(art.get("url"))
+        url = _sanitize_http_url(art.get("url"))
         title = _clean_str(art.get("title"))
         pub_dt = _parse_ts(art.get("time_published_utc"))
         if not url or not title or pub_dt is None:
@@ -871,6 +907,17 @@ def record_model_evaluation(
     return _run_with_retry(_op)
 
 
+def _extract_forecast_model_name(fc: dict[str, Any]) -> str | None:
+    """Ambil nama model dari level atas atau fallback ke `oos_evaluation.selected_model`."""
+    top = _clean_str(fc.get("model_name"))
+    if top:
+        return top
+    oos = fc.get("oos_evaluation")
+    if isinstance(oos, dict):
+        return _clean_str(oos.get("selected_model"))
+    return None
+
+
 def record_event_forecast_run(
     forecasts_payload: dict[str, Any],
     pipeline_run_id: str | None = None,
@@ -904,7 +951,7 @@ def record_event_forecast_run(
                 rel_dt,
                 inf_mode,
                 model_engine,
-                _clean_str(fc.get("model_name")),
+                _extract_forecast_model_name(fc),
                 _clean_float(fc.get("predicted_p50")),
                 _clean_str(fc.get("fomc_predicted_action")),
                 _clean_str(xau.get("expected_bias")),
@@ -1014,34 +1061,24 @@ def load_event_forecast_history(
     safe_limit = min(200, max(1, int(limit)))
 
     def _op(conn: "psycopg.Connection[Any]") -> list[dict[str, Any]]:
+        norm_code = (event_code or "").strip().lower()
+        has_filter = bool(norm_code and norm_code != "all")
+        where_sql = "WHERE event_code = %s" if has_filter else ""
+        params: tuple[Any, ...] = (norm_code, safe_limit) if has_filter else (safe_limit,)
         with conn.cursor() as cur:
-            if event_code and event_code.strip() and event_code.strip().lower() != "all":
-                cur.execute(
-                    """
-                    SELECT id, pipeline_run_id, event_code, release_date, release_timestamp_utc,
-                           inference_mode, model_engine, model_name, predicted_p50,
-                           fomc_predicted_action, expected_xau_bias, expected_median_pips,
-                           volatility_regime, is_pre_release_lock, payload_json, generated_at
-                    FROM event_forecast_runs
-                    WHERE event_code = %s
-                    ORDER BY generated_at DESC
-                    LIMIT %s
-                    """,
-                    (event_code.strip().lower(), safe_limit),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT id, pipeline_run_id, event_code, release_date, release_timestamp_utc,
-                           inference_mode, model_engine, model_name, predicted_p50,
-                           fomc_predicted_action, expected_xau_bias, expected_median_pips,
-                           volatility_regime, is_pre_release_lock, payload_json, generated_at
-                    FROM event_forecast_runs
-                    ORDER BY generated_at DESC
-                    LIMIT %s
-                    """,
-                    (safe_limit,),
-                )
+            cur.execute(
+                f"""
+                SELECT id, pipeline_run_id, event_code, release_date, release_timestamp_utc,
+                       inference_mode, model_engine, model_name, predicted_p50,
+                       fomc_predicted_action, expected_xau_bias, expected_median_pips,
+                       volatility_regime, is_pre_release_lock, payload_json, generated_at
+                FROM event_forecast_runs
+                {where_sql}
+                ORDER BY generated_at DESC
+                LIMIT %s
+                """,
+                params,
+            )
             rows = cur.fetchall()
         out = []
         for r in rows:
@@ -1068,6 +1105,38 @@ def load_event_forecast_history(
         return out
 
     return _run_with_retry(_op)
+
+
+_ARCHIVE_LOCKED_LIVE_SQL = (
+    "event_forecast_archive.source IN ('live', 'live_pre_release') "
+    "AND event_forecast_archive.status = 'graded'"
+)
+_ARCHIVE_UPSERT_COLS = (
+    "source",
+    "status",
+    "event_code",
+    "release_date",
+    "release_timestamp_utc",
+    "model_name",
+    "predicted_p50",
+    "actual_value",
+    "abs_error",
+    "within_80_interval",
+    "direction_hit",
+    "record_json",
+    "forecast_saved_at",
+    "graded_at",
+)
+_ARCHIVE_UPSERT_CONFLICT_SQL = (
+    "ON CONFLICT (dataset, record_id) DO UPDATE SET\n    "
+    + ",\n    ".join(
+        f"{col} = CASE WHEN {_ARCHIVE_LOCKED_LIVE_SQL} "
+        f"THEN event_forecast_archive.{col} ELSE EXCLUDED.{col} END"
+        for col in _ARCHIVE_UPSERT_COLS
+    )
+    + f",\n    updated_at = CASE WHEN {_ARCHIVE_LOCKED_LIVE_SQL} "
+    "THEN event_forecast_archive.updated_at ELSE NOW() END"
+)
 
 
 def sync_forecast_archive_to_db(
@@ -1135,24 +1204,7 @@ def sync_forecast_archive_to_db(
             )
             """.strip(),
             16,
-            """
-            ON CONFLICT (dataset, record_id) DO UPDATE SET
-                source = EXCLUDED.source,
-                status = EXCLUDED.status,
-                event_code = EXCLUDED.event_code,
-                release_date = EXCLUDED.release_date,
-                release_timestamp_utc = EXCLUDED.release_timestamp_utc,
-                model_name = EXCLUDED.model_name,
-                predicted_p50 = EXCLUDED.predicted_p50,
-                actual_value = EXCLUDED.actual_value,
-                abs_error = EXCLUDED.abs_error,
-                within_80_interval = EXCLUDED.within_80_interval,
-                direction_hit = EXCLUDED.direction_hit,
-                record_json = EXCLUDED.record_json,
-                forecast_saved_at = EXCLUDED.forecast_saved_at,
-                graded_at = EXCLUDED.graded_at,
-                updated_at = NOW()
-            """.strip(),
+            _ARCHIVE_UPSERT_CONFLICT_SQL,
             tuples,
             batch_size=50,
         )
@@ -1206,80 +1258,5 @@ def load_archive_rows_from_db(
                 params,
             )
             return [r[0] for r in cur.fetchall()]
-
-    return _run_with_retry(_op)
-
-
-def load_forecast_archive_from_db(
-    dataset: str = "macro",
-    source: str = "all",
-    event_code: str = "all",
-    limit: int | None = 500,
-) -> dict[str, Any] | None:
-    if not is_db_configured():
-        return None
-    ds = "xau" if str(dataset).strip().lower() == "xau" else "macro"
-    src_f = str(source or "all").strip().lower()
-    evt_f = str(event_code or "all").strip().lower()
-    if evt_f == "core_pce":
-        evt_f = "pce"
-
-    def _op(conn: "psycopg.Connection[Any]") -> dict[str, Any] | None:
-        where_clauses = ["dataset = %s"]
-        params: list[Any] = [ds]
-        if src_f in ("live", "live_pre_release"):
-            where_clauses.append("source IN ('live', 'live_pre_release')")
-        elif src_f == "oos_walk_forward":
-            where_clauses.append("source = 'oos_walk_forward'")
-        if evt_f in ("nfp", "cpi", "pce", "fomc"):
-            where_clauses.append("event_code = %s")
-            params.append(evt_f)
-
-        where_sql = " AND ".join(where_clauses)
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*), "
-                "COUNT(*) FILTER (WHERE source IN ('live', 'live_pre_release')), "
-                "COUNT(*) FILTER (WHERE source IN ('live', 'live_pre_release') AND status = 'graded'), "
-                "COUNT(*) FILTER (WHERE source = 'oos_walk_forward') "
-                "FROM event_forecast_archive WHERE dataset = %s",
-                (ds,),
-            )
-            counts_row = cur.fetchone()
-            total_all = int(counts_row[0] or 0) if counts_row else 0
-            if total_all == 0:
-                return None
-
-            cur.execute(
-                f"SELECT COUNT(*) FROM event_forecast_archive WHERE {where_sql}",
-                params,
-            )
-            filtered_total = int(cur.fetchone()[0] or 0)
-
-            limit_sql = "" if (limit is None or limit <= 0) else f" LIMIT {int(limit)}"
-            cur.execute(
-                f"SELECT record_json FROM event_forecast_archive "
-                f"WHERE {where_sql} "
-                f"ORDER BY release_timestamp_utc DESC NULLS LAST, release_date DESC{limit_sql}",
-                params,
-            )
-            records = [r[0] for r in cur.fetchall()]
-
-        return {
-            "status": "ok",
-            "dataset": ds,
-            "source_filter": src_f,
-            "event_code_filter": evt_f,
-            "total_records": filtered_total,
-            "returned_records": len(records),
-            "counts": {
-                "total": total_all,
-                "live": int(counts_row[1] or 0) if counts_row else 0,
-                "live_graded": int(counts_row[2] or 0) if counts_row else 0,
-                "oos": int(counts_row[3] or 0) if counts_row else 0,
-            },
-            "storage": "postgres",
-            "records": records,
-        }
 
     return _run_with_retry(_op)

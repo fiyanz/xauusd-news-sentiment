@@ -90,6 +90,11 @@ async function safeParseJson(res: Response): Promise<Record<string, unknown> | u
   }
 }
 
+function buildInternalAuthHeaders(): Record<string, string> {
+  const token = process.env.PIPELINE_SYNC_TOKEN?.trim();
+  return token ? { "x-pipeline-token": token } : {};
+}
+
 export function createHttpSentimentPeer(
   options: HttpSentimentPeerOptions = {}
 ): SentimentPeerPort {
@@ -244,11 +249,15 @@ export function createHttpSentimentPeer(
     },
 
     async refreshEventForecasts(opts) {
-      const query = opts?.fast ? "?fast=true" : "";
+      const fast = opts?.fast ?? true;
+      const query = `?fast=${fast ? "true" : "false"}`;
       return requestJsonResult(
         `/events/forecast/refresh${query}`,
-        { method: "POST" },
-        opts?.timeoutMs ?? 120_000,
+        {
+          method: "POST",
+          headers: buildInternalAuthHeaders(),
+        },
+        opts?.timeoutMs ?? (fast ? 30_000 : 120_000),
         "Sentiment service tidak dapat dihubungi untuk refresh proyeksi event."
       );
     },
@@ -270,7 +279,10 @@ export function createHttpSentimentPeer(
       const force = opts?.forceRefresh ?? true;
       return requestJsonResult(
         `/calendar/refresh?force_refresh=${force ? "true" : "false"}`,
-        { method: "POST" },
+        {
+          method: "POST",
+          headers: buildInternalAuthHeaders(),
+        },
         opts?.timeoutMs ?? 30_000,
         "Gagal menghubungi /calendar/refresh pada sentiment service."
       );
@@ -280,6 +292,7 @@ export function createHttpSentimentPeer(
       try {
         const res = await fetchFn(`${getBaseUrl()}/sync`, {
           method: "POST",
+          headers: buildInternalAuthHeaders(),
           signal: AbortSignal.timeout(opts?.timeoutMs ?? 10_000),
         });
         if (res.status === 409) {
