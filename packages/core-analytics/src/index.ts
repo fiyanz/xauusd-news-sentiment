@@ -1,5 +1,8 @@
 import type { OHLCV, EventReaction } from "@repo/types";
 
+export * from "./technicals.js";
+export * from "./decision-engine.js";
+
 export interface SurpriseResult {
   surpriseVal: number;
   zScore: number;

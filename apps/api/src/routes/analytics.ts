@@ -1,39 +1,38 @@
 /**
  * Module domain analytics: event study per rilis + macro-sentiment terbaru.
- * Interface = GET /api/v1/analytics/event-study/:eventCode +
- * /api/v1/analytics/macro-sentiment/latest. Event study = adapter tipis di
- * seam runEventStudy (modul deep core-analytics); sentiment dibaca dari
- * sentiment service HTTP sesuai kontrak deploy.
+ * Menggunakan SentimentPeerPort (HTTP produksi / In-Memory tes) tanpa
+ * konstanta URL module-level atau fetch mentah berulang.
  */
 import type { FastifyPluginAsync } from "fastify";
-import type { FinancialClient } from "@repo/financial-clients";
+import {
+  createHttpSentimentPeer,
+  type FinancialClient,
+  type SentimentPeerPort,
+} from "@repo/financial-clients";
 import { runEventStudy } from "@repo/core-analytics";
 import { COMPLIANCE_DISCLAIMER_FR10 } from "@repo/types";
+import {
+  createPrefetchedStudyCandleDbPort,
+  fetchEventStudyCandlesFromDb,
+} from "../market/study-candles.js";
 
-/**
- * Sentiment-analysis sekarang service HTTP terpisah (bukan spawn uv lokal).
- * Prediksi dan trigger sync diakses lewat URL ini sesuai kontrak deploy.
- */
-const SENTIMENT_SERVICE_URL = (
-  process.env.SENTIMENT_SERVICE_URL || "http://localhost:8000"
-).replace(/\/+$/, "");
+const analyticsRoutes: FastifyPluginAsync<{
+  client: FinancialClient;
+  sentimentPeer?: SentimentPeerPort;
+}> = async (fastify, { client, sentimentPeer: injectedPeer }) => {
+  const sentimentPeer = injectedPeer ?? createHttpSentimentPeer();
 
-const analyticsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fastify, { client }) => {
-  // Event study = adapter tipis di seam runEventStudy (modul deep core-analytics):
-  // pemilihan window (event+1j15m, 400 candle 15m), stdDev nyata per rilis, dan
-  // agregasi stats semua di modul. Endpoint hanya meng-inject port FinancialClient
-  // dan memetakan report ke bentuk response lama (kontrak tidak berubah).
   fastify.get<{ Params: { eventCode: string } }>(
     "/api/v1/analytics/event-study/:eventCode",
     async (request) => {
+      const studyDb = createPrefetchedStudyCandleDbPort();
       const report = await runEventStudy(request.params.eventCode, {
         candles: {
-          fetchCandlesUpTo: (endUtc, limit) => client.fetchXauusdCandles("15m", limit, endUtc),
+          fetchCandlesUpTo: (endUtc, limit) => fetchEventStudyCandlesFromDb(endUtc, limit, studyDb),
         },
         calendar: { fetchReleases: () => client.fetchEconomicCalendar() },
       });
 
-      // Cabang tanpa rilis kalender: bentuk response lama (tanpa dataQuality).
       if (report.dataQuality.totalEvents === 0) {
         return {
           eventCode: report.eventCode,
@@ -62,21 +61,13 @@ const analyticsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (
   );
 
   fastify.get("/api/v1/analytics/macro-sentiment/latest", async () => {
-    // Prediksi dibaca dari sentiment service (timeout 5 detik), bukan file lagi.
-    try {
-      const res = await fetch(`${SENTIMENT_SERVICE_URL}/prediction`, {
-        signal: AbortSignal.timeout(5000),
-      });
-      if (res.ok) {
-        const pred = (await res.json()) as Record<string, unknown>;
-        return {
-          ...pred,
-          status: "ok",
-          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-        };
-      }
-    } catch {
-      // Service mati/timeout/rusak -> unavailable (bukan angka karangan).
+    const pred = await sentimentPeer.getPrediction({ timeoutMs: 5000 });
+    if (pred) {
+      return {
+        ...pred,
+        status: "ok",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      };
     }
 
     return {
@@ -98,20 +89,13 @@ const analyticsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (
   });
 
   fastify.get("/api/v1/analytics/significance", async () => {
-    try {
-      const res = await fetch(`${SENTIMENT_SERVICE_URL}/significance`, {
-        signal: AbortSignal.timeout(5000),
-      });
-      if (res.ok) {
-        const significance = (await res.json()) as Record<string, unknown>;
-        return {
-          status: "ok",
-          significance,
-          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-        };
-      }
-    } catch {
-      // Service mati/timeout/rusak -> unavailable, bukan angka karangan.
+    const significance = await sentimentPeer.getSignificance({ timeoutMs: 5000 });
+    if (significance) {
+      return {
+        status: "ok",
+        significance,
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      };
     }
 
     return {
@@ -121,6 +105,128 @@ const analyticsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (
       disclaimer: COMPLIANCE_DISCLAIMER_FR10,
     };
   });
+
+  fastify.get("/api/v1/analytics/event-forecasts", async () => {
+    const payload = await sentimentPeer.getEventForecasts({ timeoutMs: 5000 });
+    if (payload) {
+      return {
+        ...payload,
+        status: "ok",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      };
+    }
+
+    return {
+      status: "unavailable",
+      reason: "Proyeksi event makro mendatang belum tersedia dari sentiment service.",
+      forecasts: [],
+      next_primary_event: null,
+      scoreboard: null,
+      disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+    };
+  });
+
+  fastify.get<{ Params: { eventCode: string } }>(
+    "/api/v1/analytics/event-forecasts/:eventCode",
+    async (request, reply) => {
+      const res = await sentimentPeer.getEventForecastByCode(request.params.eventCode, {
+        timeoutMs: 5000,
+      });
+      if (res.ok) {
+        return {
+          ...res.data,
+          status: "ok",
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+      return reply.status(res.status).send({
+        ...(res.payload ?? { reason: res.reason }),
+        status: "unavailable",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      });
+    }
+  );
+
+  fastify.get("/api/v1/analytics/event-evaluation", async () => {
+    const payload = await sentimentPeer.getEventEvaluation({ timeoutMs: 5000 });
+    if (payload) {
+      return {
+        ...payload,
+        status: "ok",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      };
+    }
+
+    return {
+      status: "unavailable",
+      reason: "Evaluasi OOS walk-forward event forecaster belum tersedia.",
+      events: null,
+      disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+    };
+  });
+
+  fastify.get<{
+    Querystring: {
+      dataset?: string;
+      source?: string;
+      event_code?: string;
+      format?: string;
+      limit?: string;
+    };
+  }>("/api/v1/analytics/event-archive", async (request, reply) => {
+    const q = request.query ?? {};
+    const dataset = q.dataset === "xau" ? "xau" : "macro";
+    const format = q.format === "csv" ? "csv" : "json";
+
+    const res = await sentimentPeer.getEventArchive({
+      dataset,
+      source: q.source ?? "all",
+      eventCode: q.event_code ?? "all",
+      format,
+      limit: q.limit ?? "500",
+      timeoutMs: 10_000,
+    });
+
+    if (res.ok) {
+      if (format === "csv" && typeof res.data === "string") {
+        return reply
+          .header("Content-Type", "text/csv; charset=utf-8")
+          .header("Content-Disposition", `attachment; filename="${dataset}_pred_vs_actual.csv"`)
+          .send(res.data);
+      }
+      if (typeof res.data === "object") {
+        return {
+          ...res.data,
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+    }
+
+    return reply.status(res.ok ? 503 : res.status).send({
+      status: "unavailable",
+      reason: res.ok ? "Arsip Prediksi vs Aktual belum tersedia." : res.reason,
+      disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+    });
+  });
+
+  fastify.post<{ Querystring: { fast?: string } }>(
+    "/api/v1/analytics/event-forecasts/refresh",
+    async (request, reply) => {
+      const fast = request.query?.fast === "true" || request.query?.fast === "1";
+      const res = await sentimentPeer.refreshEventForecasts({ fast, timeoutMs: 120_000 });
+      if (res.ok) {
+        return {
+          ...res.data,
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+      return reply.status(res.status).send({
+        ...(res.payload ?? { reason: res.reason }),
+        status: "unavailable",
+        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+      });
+    }
+  );
 
   fastify.post<{
     Body: {
@@ -150,32 +256,18 @@ const analyticsRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (
       });
     }
 
-    try {
-      const res = await fetch(`${SENTIMENT_SERVICE_URL}/predict/news`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
-      });
-      const payload = (await res.json()) as Record<string, unknown>;
-      if (res.ok) {
-        return {
-          ...payload,
-          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-        };
-      }
-      return reply.status(res.status >= 400 ? res.status : 503).send({
-        ...payload,
-        status: "unavailable",
+    const res = await sentimentPeer.predictNews(body, { timeoutMs: 15_000 });
+    if (res.ok) {
+      return {
+        ...res.data,
         disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-      });
-    } catch {
-      return reply.status(503).send({
-        status: "unavailable",
-        reason: "Sentiment service tidak dapat dihubungi untuk prediksi berita.",
-        disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-      });
+      };
     }
+    return reply.status(res.status).send({
+      ...(res.payload ?? { reason: res.reason }),
+      status: "unavailable",
+      disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+    });
   });
 };
 

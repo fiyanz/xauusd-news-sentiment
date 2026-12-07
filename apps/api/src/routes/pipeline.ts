@@ -1,23 +1,19 @@
 /**
  * Module domain pipeline: trigger sync macro-sentiment (POST, token-gated).
- * Interface = POST /api/v1/pipeline/sync; lock single-flight ada di sentiment
- * service (cross-request), 409 already_running diteruskan apa adanya.
+ * Menggunakan SentimentPeerPort agar bisa di-inject adapter in-memory saat tes.
  */
 import type { FastifyPluginAsync } from "fastify";
+import { createHttpSentimentPeer, type SentimentPeerPort } from "@repo/financial-clients";
 
-/**
- * Sentiment-analysis sekarang service HTTP terpisah (bukan spawn uv lokal).
- * Prediksi dan trigger sync diakses lewat URL ini sesuai kontrak deploy.
- */
-const SENTIMENT_SERVICE_URL = (
-  process.env.SENTIMENT_SERVICE_URL || "http://localhost:8000"
-).replace(/\/+$/, "");
+const pipelineRoutes: FastifyPluginAsync<{ sentimentPeer?: SentimentPeerPort }> = async (
+  fastify,
+  { sentimentPeer: injectedPeer }
+) => {
+  const sentimentPeer = injectedPeer ?? createHttpSentimentPeer();
 
-const PIPELINE_SYNC_TOKEN = process.env.PIPELINE_SYNC_TOKEN || "";
-
-const pipelineRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/api/v1/pipeline/sync", async (request, reply) => {
-    if (!PIPELINE_SYNC_TOKEN) {
+    const syncToken = process.env.PIPELINE_SYNC_TOKEN || "";
+    if (!syncToken) {
       return reply.status(503).send({
         statusCode: 503,
         status: "disabled",
@@ -30,7 +26,7 @@ const pipelineRoutes: FastifyPluginAsync = async (fastify) => {
 
     const rawToken = request.headers["x-pipeline-token"];
     const providedToken = Array.isArray(rawToken) ? undefined : rawToken;
-    if (providedToken !== PIPELINE_SYNC_TOKEN) {
+    if (providedToken !== syncToken) {
       return reply.status(401).send({
         statusCode: 401,
         status: "unauthorized",
@@ -40,44 +36,30 @@ const pipelineRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
 
-    // Teruskan ke sentiment service; lock single-flight ada di service (cross-request),
-    // 409 already_running diteruskan dengan response shape lama.
-    try {
-      const res = await fetch(`${SENTIMENT_SERVICE_URL}/sync`, {
-        method: "POST",
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (res.status === 409) {
-        return reply.status(409).send({
-          statusCode: 409,
-          error: "Conflict",
-          message: "Pipeline sync already in progress.",
-          timestamp: new Date().toISOString(),
-        });
-      }
-      if (res.ok) {
-        return {
-          status: "sync_dispatched",
-          message: "Automated macro-sentiment pipeline sync triggered in background.",
-          timestamp: new Date().toISOString(),
-        };
-      }
-      return reply.status(503).send({
-        statusCode: 503,
-        status: "unavailable",
-        error: "Service Unavailable",
-        reason: `Sentiment service menolak sync (HTTP ${res.status}).`,
-        timestamp: new Date().toISOString(),
-      });
-    } catch {
-      return reply.status(503).send({
-        statusCode: 503,
-        status: "unavailable",
-        error: "Service Unavailable",
-        reason: `Sentiment service tidak bisa dihubungi di ${SENTIMENT_SERVICE_URL}.`,
+    const res = await sentimentPeer.triggerSync({ timeoutMs: 10_000 });
+    if (res.state === "already_running") {
+      return reply.status(409).send({
+        statusCode: 409,
+        error: "Conflict",
+        message: "Pipeline sync already in progress.",
         timestamp: new Date().toISOString(),
       });
     }
+    if (res.state === "dispatched") {
+      return {
+        status: "sync_dispatched",
+        message: "Automated macro-sentiment pipeline sync triggered in background.",
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    return reply.status(503).send({
+      statusCode: 503,
+      status: "unavailable",
+      error: "Service Unavailable",
+      reason: res.reason ?? `Sentiment service tidak bisa dihubungi di ${sentimentPeer.baseUrl}.`,
+      timestamp: new Date().toISOString(),
+    });
   });
 };
 

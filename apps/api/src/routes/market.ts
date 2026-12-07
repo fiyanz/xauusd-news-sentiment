@@ -10,7 +10,7 @@ import { getCandles } from "@repo/financial-clients";
 import type { FinancialClient, CandleDbPort, CandleProvenance, StoredCandleRow } from "@repo/financial-clients";
 import type { Timeframe } from "@repo/types";
 import { COMPLIANCE_DISCLAIMER_FR10, TimeframeSchema } from "@repo/types";
-import { db, priceCandles, and, desc, eq, lte, sql } from "@repo/database";
+import { createDrizzleCandleReader, upsertDrizzlePriceCandles } from "@repo/database";
 import { getSharedDerivClient } from "../feed/deriv-sse.js";
 
 /**
@@ -66,18 +66,7 @@ async function overlayLiveDerivTail(
     const mergedByTs = new Map<number, StoredCandleRow>();
     for (const r of rows) mergedByTs.set(r.timestampUtc, r);
 
-    const dbUpserts: Array<{
-      id: string;
-      symbol: string;
-      timeframe: string;
-      timestampUtc: number;
-      open: number;
-      high: number;
-      low: number;
-      close: number;
-      volume: number;
-      source: CandleProvenance;
-    }> = [];
+    const dbUpserts: StoredCandleRow[] = [];
 
     for (const c of fresh) {
       const row: StoredCandleRow = {
@@ -92,26 +81,12 @@ async function overlayLiveDerivTail(
         source: "deriv-cfd",
       };
       mergedByTs.set(c.epoch, row);
-      dbUpserts.push({ ...row, id: `XAUUSD_${tf}_${c.epoch}` });
+      dbUpserts.push(row);
     }
 
-    // Persist ke DB di background agar worker & request lain ikut sembuh.
+    // Persist ke DB via canonical candle-adapter agar guard provenance & retry terjaga.
     if (dbUpserts.length > 0) {
-      void db
-        .insert(priceCandles)
-        .values(dbUpserts)
-        .onConflictDoUpdate({
-          target: priceCandles.id,
-          set: {
-            open: sql`EXCLUDED.open`,
-            high: sql`EXCLUDED.high`,
-            low: sql`EXCLUDED.low`,
-            close: sql`EXCLUDED.close`,
-            volume: sql`EXCLUDED.volume`,
-            source: sql`EXCLUDED.source`,
-          },
-        })
-        .catch(() => {});
+      void upsertDrizzlePriceCandles(dbUpserts, "refresh").catch(() => {});
     }
 
     return Array.from(mergedByTs.values())
@@ -150,40 +125,9 @@ const marketRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fas
   });
 
   /**
-   * Adapter DB produksi untuk port candle-repository (drizzle/TiDB).
-   * Candle dari `price_candles` (Deriv recent + backfill CSV historis); kolom
-   * `source` ikut dibaca supaya provenance per-baris jujur. Window terurut
-   * naik, `to` inklusif (<=). DB mati -> melempar; modul fallback ke CSV.
-   * Baris diteruskan apa adanya (termasuk `id`) — kontrak response tidak berubah.
+   * Adapter DB produksi kanonik untuk port candle-repository (drizzle/TiDB).
    */
-  const candleDbPort: CandleDbPort = {
-    async queryCandles(tf, limit, to) {
-      const conditions = [eq(priceCandles.symbol, "XAUUSD"), eq(priceCandles.timeframe, tf)];
-      if (to !== undefined && Number.isFinite(to)) {
-        conditions.push(lte(priceCandles.timestampUtc, to));
-      }
-
-      const runQuery = () =>
-        db
-          .select()
-          .from(priceCandles)
-          .where(and(...conditions))
-          .orderBy(desc(priceCandles.timestampUtc))
-          .limit(limit);
-
-      let rows;
-      try {
-        rows = await runQuery();
-      } catch {
-        // Gateway TiDB Cloud kadang menutup koneksi TCP idle (CONNECTION_CLOSED);
-        // retry sekali agar tidak jatuh palsu ke fallback CSV.
-        await new Promise((r) => setTimeout(r, 150));
-        rows = await runQuery();
-      }
-      rows.reverse();
-      return rows.map((row) => ({ ...row, source: row.source as CandleProvenance }));
-    },
-  };
+  const candleDbPort: CandleDbPort = createDrizzleCandleReader("XAUUSD");
 
   // Windowed Paginated Candles API (prevents browser lag).
   // Seluruh resolusi (DB-first -> CSV -> estimasi -> sintetis) + pelabelan

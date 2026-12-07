@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { loadCalendarEvents } from "@/lib/calendar-loader";
+import { loadCalendarEvents, normalizeCalendarWindow } from "@/lib/calendar-loader";
+import type { EconomicCalendarEntry } from "@repo/financial-clients/src/calendar-repository";
 
 export const dynamic = "force-dynamic";
 
 const DISCLAIMER = "FR-10: Research Analytics Only • Non-Advisory";
-const EVENT_WINDOW_DAYS = 7;
-const MAX_EVENTS = 50;
+const EVENT_WINDOW_DAYS = 90;
+const MAX_EVENTS = 100;
 
 export async function GET(request: Request) {
   const events = loadCalendarEvents();
@@ -26,30 +27,25 @@ export async function GET(request: Request) {
     Number.isFinite(parsedDays) && parsedDays > 0 ? Math.min(parsedDays, 365) : EVENT_WINDOW_DAYS;
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const filtered = events
-    .filter(
-      (event) =>
-        event.impact === "HIGH" && event.dateUtc >= nowSec - windowDays * 86400
-    )
-    .slice(-MAX_EVENTS)
-    .map((event) => {
-      const isFuture = event.dateUtc > nowSec;
-      return {
-        ...event,
-        isFuture,
-        actual: isFuture ? null : event.actual,
-        isSimulated: isFuture ? true : event.isSimulated,
-      };
-    });
-
-  // Urutkan berdasarkan jadwal terdekat: mendatang paling cepat dulu, lalu rilis terbaru.
-  const upcoming = filtered
-    .filter((e) => e.isFuture)
-    .sort((a, b) => a.dateUtc - b.dateUtc);
-  const released = filtered
-    .filter((e) => !e.isFuture)
-    .sort((a, b) => b.dateUtc - a.dateUtc);
-  const ordered = [...upcoming, ...released];
+  const ordered = normalizeCalendarWindow(
+    events.map((event) => ({
+      ...event,
+      impact:
+        event.impact === "HIGH" || event.impact === "MEDIUM" || event.impact === "LOW"
+          ? event.impact
+          : "MEDIUM",
+    })) as EconomicCalendarEntry[],
+    {
+      nowSec,
+      windowDays,
+      maxEvents: MAX_EVENTS,
+      impact: "HIGH",
+      sort: "upcoming-first",
+    }
+  ).map((event) => ({
+    ...event,
+    source: event.source ?? "",
+  }));
 
   return NextResponse.json({
     status: "ok",

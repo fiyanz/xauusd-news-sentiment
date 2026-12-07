@@ -39,6 +39,7 @@ import {
   rsi,
 } from "../lib/indicators";
 import { dataAge, type DataAge } from "../lib/data-age";
+import type { LiveTick } from "../lib/market-feed";
 
 // Drawing per timeframe, memori saja (bukan localStorage — sengaja sederhana;
 // refresh halaman mengosongkan, sesuai scope "alat bantu belajar").
@@ -116,6 +117,10 @@ export interface MarketChartProps {
   indicators: IndicatorToggles;
   /** Pengaturan tampilan elemen opsional chart (marker makro, garis target, volume, RSI). */
   viewSettings?: ChartViewSettings;
+  /** Tick SSE terpusat dari page.tsx agar hanya ada 1 koneksi SSE di halaman. */
+  externalTick?: LiveTick | null;
+  /** Bila true, chart tidak membuka EventSource internal sendiri. */
+  useExternalStream?: boolean;
   onPriceUpdate?: (price: { open: number; high: number; low: number; close: number; change: number }) => void;
 }
 
@@ -141,6 +146,8 @@ export function MarketChart({
   timeframe,
   indicators,
   viewSettings = DEFAULT_CHART_VIEW,
+  externalTick,
+  useExternalStream = false,
   onPriceUpdate,
 }: MarketChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
@@ -219,6 +226,11 @@ export function MarketChart({
   const lastTailResyncAtRef = useRef<number>(0);
   const tailResyncPendingRef = useRef<boolean>(false);
   const resyncTailRef = useRef<() => Promise<void>>(async () => {});
+  const processIncomingTickRef = useRef<(tick: { price?: number; timestampUtc?: number }) => void>(
+    () => {}
+  );
+  const useExternalStreamRef = useRef(useExternalStream);
+  useExternalStreamRef.current = useExternalStream;
   const predictionRef = useRef<PredictionSnapshot | null>(null);
   const calendarEventsRef = useRef<CalendarMarkerEvent[]>([]);
   const [markerCount, setMarkerCount] = useState(0);
@@ -588,10 +600,10 @@ export function MarketChart({
 
     let rolloverTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const handleTick = (event: MessageEvent) => {
+    const applyTickSample = (tick: { price?: number; timestampUtc?: number }) => {
       try {
-        const tick = JSON.parse(event.data as string) as { price?: number; timestampUtc?: number };
         if (
+          typeof tick.price !== "number" ||
           !Number.isFinite(tick.price) ||
           !candleSeriesRef.current ||
           currentCandlesRef.current.length === 0 ||
@@ -599,7 +611,7 @@ export function MarketChart({
         ) {
           return;
         }
-        const price = tick.price as number;
+        const price = tick.price;
         lastPriceRef.current = price;
 
         const tfSec = getTimeframeSeconds(timeframe);
@@ -610,8 +622,6 @@ export function MarketChart({
         const lastCandleTs = Number(lastCandle.time);
 
         if (currentBucketTime > lastCandleTs + tfSec) {
-          // Terdeteksi gap (>= 1 bar terlewat antara candle terakhir & tick live):
-          // ambil ulang ekor candle asli dari Deriv sebelum menambah bar baru.
           void resyncTailRef.current();
           return;
         }
@@ -619,7 +629,6 @@ export function MarketChart({
         let targetCandle: CandleItem;
 
         if (currentBucketTime > lastCandleTs) {
-          // Bar baru dimulai — gambar sementara lalu verifikasi close/open asli ke Deriv 2,5 detik kemudian.
           targetCandle = {
             time: currentBucketTime as Time,
             open: price,
@@ -634,7 +643,6 @@ export function MarketChart({
             if (!isStreamDisposed) void resyncTailRef.current();
           }, 2_500);
         } else {
-          // Update active forming candle
           targetCandle = {
             time: lastCandle.time,
             open: lastCandle.open,
@@ -669,6 +677,17 @@ export function MarketChart({
         setHoveredCandle(val);
         onPriceUpdateRef.current?.(val);
         refreshDataAge();
+      } catch {
+        // Ignore malformed tick
+      }
+    };
+
+    processIncomingTickRef.current = applyTickSample;
+
+    const handleTick = (event: MessageEvent) => {
+      try {
+        const tick = JSON.parse(event.data as string) as { price?: number; timestampUtc?: number };
+        applyTickSample(tick);
       } catch {
         // Ignore malformed tick
       }
@@ -732,9 +751,12 @@ export function MarketChart({
       }
     };
 
-    connectSSE();
+    if (!useExternalStreamRef.current) {
+      connectSSE();
+    }
 
     return () => {
+      processIncomingTickRef.current = () => {};
       if (chartContainerEl) {
         chartContainerEl.removeEventListener("wheel", onUserTouch);
         chartContainerEl.removeEventListener("pointerdown", onUserTouch);
@@ -757,6 +779,13 @@ export function MarketChart({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeframe]);
+
+  // Teruskan tick SSE tunggal dari page.tsx ke seri candle chart saat useExternalStream aktif.
+  useEffect(() => {
+    if (useExternalStream && externalTick) {
+      processIncomingTickRef.current(externalTick);
+    }
+  }, [useExternalStream, externalTick]);
 
   // Fetch initial windowed candles when timeframe changes
   useEffect(() => {

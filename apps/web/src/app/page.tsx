@@ -9,20 +9,31 @@ import {
   type ChartViewSettings,
   type IndicatorToggles,
 } from "../lib/indicators";
+import {
+  computeAnchoredTargetPrice,
+  computeDayChangePct,
+  createSseFeedController,
+  type LiveTick,
+} from "../lib/market-feed";
 import ChartViewPicker from "../components/chart-view-picker";
 import IndicatorLearnPanel from "../components/indicator-learn";
 import IndicatorPicker from "../components/indicator-picker";
 import ModelExplainPanel from "../components/model-explain";
 import NewsPanel from "../components/news-panel";
+import AgentPanel from "../components/agent-panel";
+import EventForecastPanel from "../components/event-forecast-panel";
+import type { EventForecastBundleResponse } from "@repo/types";
 import { activeSessions } from "../lib/sessions";
 import dynamic from "next/dynamic";
 import {
+  Bot,
   Copy,
   Check,
   ChevronDown,
   Download,
   FileSpreadsheet,
   FileText,
+  RefreshCw,
 } from "lucide-react";
 import {
   Badge,
@@ -128,6 +139,7 @@ export default function MarketTradingTerminal() {
   const [activeBottomTab, setActiveBottomTab] = useState<
     "ai-intel" | "news" | "event-study" | "calendar" | "daily-digest" | "belajar"
   >("ai-intel");
+  const [agentOpen, setAgentOpen] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [activeTf, setActiveTf] = useState("1h");
   const [copied, setCopied] = useState(false);
@@ -153,6 +165,7 @@ export default function MarketTradingTerminal() {
   // Tick SSE: Deriv mengirim field `price` (bid/ask selalu null — spread
   // nyata tidak tersedia di sumber, tidak dikarang). Header menampilkan
   // `price`; baris bid/ask sengaja tidak ditampilkan.
+  const [liveTick, setLiveTick] = useState<LiveTick | null>(null);
   const [livePrice, setLivePrice] = useState<{
     price: number;
     isSimulated: boolean;
@@ -171,6 +184,8 @@ export default function MarketTradingTerminal() {
   const [cotData, setCotData] = useState<any>(null);
   const [macroPrediction, setMacroPrediction] = useState<any>(null);
   const [significance, setSignificance] = useState<any>(null);
+  const [eventForecasts, setEventForecasts] = useState<EventForecastBundleResponse | null>(null);
+  const [refreshingForecasts, setRefreshingForecasts] = useState(false);
   const lastSseAtRef = useRef<number>(0);
   // Toggle indikator teknikal — satu sumber untuk chart + panel belajar
   // (persist localStorage; dibaca ulang setelah mount).
@@ -226,7 +241,33 @@ export default function MarketTradingTerminal() {
               : DEFAULT_CHART_VIEW.showRsi,
         });
       }
+      if (localStorage.getItem("xau_terminal_agent_open") === "true") {
+        setAgentOpen(true);
+      }
     } catch {}
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && agentOpen) {
+        setAgentOpen(false);
+        try {
+          localStorage.setItem("xau_terminal_agent_open", "false");
+        } catch {}
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [agentOpen]);
+
+  const toggleAgentDrawer = useCallback(() => {
+    setAgentOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("xau_terminal_agent_open", String(next));
+      } catch {}
+      return next;
+    });
   }, []);
 
   // File download helper
@@ -319,24 +360,18 @@ export default function MarketTradingTerminal() {
       setCurrentTimeUtc(`${timeStr} UTC`);
     }, 1000);
 
-    // Live SSE ticker for instant real-time header price updates
-    let sse: EventSource | null = null;
-    try {
-      sse = new EventSource("/api/market/stream");
-      sse.onmessage = (event) => {
-        try {
-          const tick = JSON.parse(event.data);
-          if (tick.status === "unavailable") return;
-          if (typeof tick.price === "number" && Number.isFinite(tick.price)) {
-            lastSseAtRef.current = Date.now();
-            setLivePrice({
-              price: tick.price,
-              isSimulated: tick.isSimulated === true,
-            });
-          }
-        } catch {}
-      };
-    } catch {}
+    // Live SSE ticker tunggal untuk header & MarketChart (tanpa koneksi SSE ganda)
+    const feedController = createSseFeedController({
+      onTick: (tick) => {
+        lastSseAtRef.current = tick.receivedAtMs;
+        setLiveTick(tick);
+        setLivePrice({
+          price: tick.price,
+          isSimulated: tick.isSimulated,
+        });
+      },
+    });
+    feedController.start();
 
     // Fetch initial API data
     async function fetchApiData() {
@@ -369,21 +404,12 @@ export default function MarketTradingTerminal() {
         }).catch(() => null);
         if (dhRes && dhRes.ok) {
           const dh = await dhRes.json();
-          const rows = dh.data || [];
-          if (rows.length > 1) {
-            const dayStart = new Date();
-            dayStart.setUTCHours(0, 0, 0, 0);
-            const openRow =
-              rows.find((r: { timestampUtc: number }) => r.timestampUtc >= dayStart.getTime() / 1000) ??
-              rows[0];
-            const lastRow = rows[rows.length - 1];
-            const pct = ((lastRow.close - openRow.open) / openRow.open) * 100;
-            if (Number.isFinite(pct)) setDayChange({ pct });
-          }
+          const dayPct = computeDayChangePct(dh.data || []);
+          if (dayPct) setDayChange(dayPct);
         }
 
-        // 2. Economic Calendar (rilis terbaru + mendatang, sumber CSV terverifikasi)
-        let calRes = await fetch("/api/market/calendar?days=14", {
+        // 2. Economic Calendar (rilis terbaru 90 hari + mendatang, sumber CSV terverifikasi)
+        let calRes = await fetch("/api/market/calendar?days=90", {
           cache: "no-store",
         }).catch(() => null);
         if (!calRes || !calRes.ok) {
@@ -458,6 +484,16 @@ export default function MarketTradingTerminal() {
           const s = await sigRes.json();
           setSignificance(s.status === "ok" ? s.significance : null);
         }
+
+        // 8. Pre-Event Macro Forecaster & Direct XAU/USD Release Impact
+        const evFcRes = await fetch("/api/v1/analytics/event-forecasts", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => null);
+        if (evFcRes && evFcRes.ok) {
+          const ef = (await evFcRes.json()) as EventForecastBundleResponse;
+          setEventForecasts(ef.status === "ok" ? ef : null);
+        }
       } catch {
         // Quiet network retry
       }
@@ -467,7 +503,7 @@ export default function MarketTradingTerminal() {
     const interval = setInterval(fetchApiData, 10000); // 10s poll
 
     return () => {
-      sse?.close();
+      feedController.stop();
       clearInterval(interval);
       clearInterval(clockInterval);
     };
@@ -547,6 +583,24 @@ export default function MarketTradingTerminal() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleRefreshEventForecasts = useCallback(async () => {
+    setRefreshingForecasts(true);
+    try {
+      const res = await fetch("/api/v1/analytics/event-forecasts/refresh", {
+        method: "POST",
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (res.ok) {
+        const ef = (await res.json()) as EventForecastBundleResponse;
+        if (ef.status === "ok") setEventForecasts(ef);
+      }
+    } catch {
+      // Quietly handle transient refresh errors
+    } finally {
+      setRefreshingForecasts(false);
+    }
+  }, []);
+
   const selectTab = (tab: typeof activeBottomTab) => {
     setActiveBottomTab(tab);
     try {
@@ -596,25 +650,21 @@ export default function MarketTradingTerminal() {
 
   // Jangkarkan target harga proyeksi ke harga live Deriv Spot bila tersedia,
   // supaya target & selisih $ tetap konsisten dengan grafik.
-  const predRefPrice =
-    livePrice?.price ??
-    (typeof macroPrediction?.current_price === "number"
-      ? macroPrediction.current_price
-      : null);
+  const {
+    refPrice: predRefPrice,
+    targetPrice: anchoredTargetPrice,
+    deltaUsd: anchoredDeltaUsd,
+    deltaPips: anchoredDeltaPips,
+  } = computeAnchoredTargetPrice(
+    livePrice?.price,
+    macroPrediction?.current_price,
+    macroPrediction?.predicted_return_pct,
+    macroPrediction?.predicted_target_price
+  );
   const predReturnPct =
     typeof macroPrediction?.predicted_return_pct === "number"
       ? macroPrediction.predicted_return_pct
       : null;
-  const anchoredTargetPrice =
-    predRefPrice !== null && predReturnPct !== null
-      ? Number((predRefPrice * (1 + predReturnPct / 100)).toFixed(2))
-      : macroPrediction?.predicted_target_price ?? null;
-  const anchoredDeltaUsd =
-    predRefPrice !== null && anchoredTargetPrice !== null
-      ? anchoredTargetPrice - predRefPrice
-      : null;
-  const anchoredDeltaPips =
-    anchoredDeltaUsd !== null ? Number((anchoredDeltaUsd * 10).toFixed(1)) : null;
 
   const signalTone: Tone =
     macroPrediction?.signal === "BULLISH"
@@ -760,6 +810,21 @@ export default function MarketTradingTerminal() {
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={toggleAgentDrawer}
+            aria-expanded={agentOpen}
+            title="Buka/Tutup slide panel kanan Hermes XAUUSD AI Agent"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
+              agentOpen
+                ? "bg-ex-blue text-white border-ex-blue"
+                : "bg-ex-blue/10 border-ex-blue/30 text-ex-blue hover:bg-ex-blue/20"
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span>AI Agent</span>
+          </button>
+
           <div className="flex items-baseline gap-2 tabular-nums">
             <span className="text-sm font-semibold text-ex-text">
               {livePrice ? livePrice.price.toFixed(2) : "--"}
@@ -799,13 +864,16 @@ export default function MarketTradingTerminal() {
         </div>
       </header>
 
-      {/* Area kerja utama: chart di atas, dock di bawah */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-ex-bg relative overflow-hidden">
+      {/* Area kerja utama: kolom kiri (chart + dock) dan right slide drawer AI Agent */}
+      <div className="flex-1 flex min-w-0 min-h-0 relative overflow-hidden">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-ex-bg relative overflow-hidden">
         <div className="flex-1 relative min-h-0">
           <MarketChart
             timeframe={activeTf}
             indicators={effectiveIndicators}
             viewSettings={chartView}
+            externalTick={liveTick}
+            useExternalStream
           />
         </div>
 
@@ -885,19 +953,46 @@ export default function MarketTradingTerminal() {
             </button>
 
             <div className="order-3 md:order-2 w-full md:w-auto md:ml-auto flex items-center gap-3 text-[11px] text-ex-muted tabular-nums">
-              <span>
-                Model:{" "}
-                <strong className="font-medium text-ex-text">
-                  {significance?.champion_name || "Belum tersedia"}
-                </strong>
-              </span>
-              {significance && (
-                <span className="hidden sm:inline">
-                  Akurasi arah{" "}
-                  <strong className="font-medium text-ex-blue">
-                    {(significance.hit_ratio_sig * 100).toFixed(1)}%
-                  </strong>
-                </span>
+              {eventForecasts?.next_primary_event ? (
+                <>
+                  <span>
+                    Prediksi Event:{" "}
+                    <strong className="font-medium text-ex-text">
+                      {eventForecasts.next_primary_event.event_code.toUpperCase()} (
+                      {eventForecasts.next_primary_event.event_code === "nfp"
+                        ? `${Math.round(eventForecasts.next_primary_event.predicted_p50)}K`
+                        : eventForecasts.next_primary_event.event_code === "fomc"
+                        ? eventForecasts.next_primary_event.fomc_predicted_action ?? "HOLD"
+                        : `${eventForecasts.next_primary_event.predicted_p50.toFixed(2)}%`}
+                      )
+                    </strong>
+                  </span>
+                  {eventForecasts.next_primary_event.oos_evaluation.direction_hit_rate_pct != null && (
+                    <span className="hidden sm:inline">
+                      Hit OOS{" "}
+                      <strong className="font-medium text-ex-blue">
+                        {eventForecasts.next_primary_event.oos_evaluation.direction_hit_rate_pct.toFixed(1)}%
+                      </strong>
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span>
+                    Model:{" "}
+                    <strong className="font-medium text-ex-text">
+                      {significance?.champion_name || "Belum tersedia"}
+                    </strong>
+                  </span>
+                  {significance && (
+                    <span className="hidden sm:inline">
+                      Akurasi arah{" "}
+                      <strong className="font-medium text-ex-blue">
+                        {(significance.hit_ratio_sig * 100).toFixed(1)}%
+                      </strong>
+                    </span>
+                  )}
+                </>
               )}
               <span className="hidden lg:inline text-ex-muted/70">
                 Riset &amp; edukasi (FR-10)
@@ -907,169 +1002,186 @@ export default function MarketTradingTerminal() {
 
           {!dockCollapsed && (
             <div className="flex-1 min-h-0 overflow-y-auto dock-scroll">
-              {/* TAB 1: RINGKASAN */}
+              {/* TAB 1: RINGKASAN & PRE-EVENT FORECASTER */}
               {activeBottomTab === "ai-intel" && (
                 <>
                   <TabToolbar
-                    title="Ringkasan & Proyeksi 4 Jam"
+                    title="Prediksi Event Makro & Dampak XAU/USD"
                     meta={
-                      macroPrediction ? (
+                      eventForecasts?.next_primary_event ? (
+                        <Badge
+                          tone={
+                            (eventForecasts.next_primary_event.xau_impact.predicted_pips_p50 ??
+                              eventForecasts.next_primary_event.xau_impact.expected_median_pips) > 5
+                              ? "blue"
+                              : (eventForecasts.next_primary_event.xau_impact.predicted_pips_p50 ??
+                                  eventForecasts.next_primary_event.xau_impact.expected_median_pips) < -5
+                              ? "red"
+                              : "yellow"
+                          }
+                        >
+                          Berikutnya: {eventForecasts.next_primary_event.event_code.toUpperCase()} · ΔXAU{" "}
+                          {(eventForecasts.next_primary_event.xau_impact.predicted_pips_p50 ??
+                            eventForecasts.next_primary_event.xau_impact.expected_median_pips) >= 0
+                            ? "+"
+                            : ""}
+                          {(
+                            eventForecasts.next_primary_event.xau_impact.predicted_pips_p50 ??
+                            eventForecasts.next_primary_event.xau_impact.expected_median_pips
+                          ).toFixed(1)}
+                          p
+                        </Badge>
+                      ) : macroPrediction ? (
                         <Badge tone={signalTone}>
                           {macroPrediction.prediction_horizon || "4 Jam"}
                         </Badge>
                       ) : null
                     }
                     actions={
-                      macroPrediction?.timestamp_utc ? (
-                        <span className="text-[11px] text-ex-muted tabular-nums hidden sm:inline">
-                          Diperbarui {formatIsoShortUtc(macroPrediction.timestamp_utc)}
-                        </span>
-                      ) : null
+                      <div className="flex items-center gap-2">
+                        {eventForecasts?.generated_at_utc ? (
+                          <span className="text-[11px] text-ex-muted tabular-nums hidden sm:inline">
+                            Model: {formatIsoShortUtc(eventForecasts.generated_at_utc)}
+                          </span>
+                        ) : null}
+                        <ActionButton
+                          onClick={handleRefreshEventForecasts}
+                          disabled={refreshingForecasts}
+                          title="Hitung ulang prediksi event makro & skenario XAU/USD"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${refreshingForecasts ? "animate-spin" : ""}`}
+                          />
+                          <span>{refreshingForecasts ? "Memproses..." : "Refresh Prediksi"}</span>
+                        </ActionButton>
+                      </div>
                     }
                   />
                   <DockBody>
-                    {macroPrediction ? (
-                      <>
-                        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] gap-6">
-                          <Section first label="Proyeksi arah 4 jam">
-                            <Stat
-                              label="Kesimpulan model saat ini"
-                              value={
-                                macroPrediction.signal === "BULLISH"
+                    <EventForecastPanel
+                      bundle={eventForecasts}
+                      livePrice={livePrice?.price ?? null}
+                    />
+
+                    <Section label="Model 4H Sekunder (Intraday Regime)">
+                      {macroPrediction ? (
+                        <details className="group">
+                          <summary className="cursor-pointer text-xs text-ex-muted hover:text-ex-text flex items-center justify-between py-1">
+                            <span>
+                              Sinyal 4H saat ini:{" "}
+                              <strong className={toneText[signalTone]}>
+                                {macroPrediction.signal === "BULLISH"
                                   ? "Menguat (Bullish)"
                                   : macroPrediction.signal === "BEARISH"
                                   ? "Melemah (Bearish)"
-                                  : "Datar (Netral)"
-                              }
-                              tone={signalTone}
-                              size="2xl"
-                              sub={
-                                <div className="space-y-1">
-                                  <div>
-                                    Target{" "}
-                                    <strong className="text-ex-text font-medium">
-                                      ${anchoredTargetPrice != null ? anchoredTargetPrice.toFixed(2) : "--"}
-                                    </strong>{" "}
-                                    {predReturnPct != null && (
-                                      <span>
-                                        ({predReturnPct >= 0 ? "+" : ""}
-                                        {predReturnPct.toFixed(2)}%
-                                        {anchoredDeltaUsd != null && anchoredDeltaPips != null
-                                          ? ` · ${anchoredDeltaUsd >= 0 ? "+" : "-"}$${Math.abs(
-                                              anchoredDeltaUsd
-                                            ).toFixed(2)} / ${anchoredDeltaPips >= 0 ? "+" : ""}${anchoredDeltaPips} pips`
-                                          : ""}
-                                        )
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[11px] text-ex-muted">
-                                    Keyakinan {macroPrediction.confidence_pct ?? "n/a"}%
-                                    {typeof macroPrediction.threshold_pct === "number"
-                                      ? ` · Ambang sinyal ±${macroPrediction.threshold_pct.toFixed(2)}%`
-                                      : ""}
-                                    {predRefPrice != null
-                                      ? ` · Acuan $${predRefPrice.toFixed(2)}`
-                                      : ""}
-                                  </div>
-                                </div>
-                              }
-                            />
-                            <Footnote>
-                              {macroPrediction.signal === "NEUTRAL" &&
-                              typeof macroPrediction.threshold_pct === "number"
-                                ? `Status Netral karena estimasi return berada di dalam ambang volatilitas (±${macroPrediction.threshold_pct.toFixed(
-                                    2
-                                  )}%). `
-                                : ""}
-                              {macroPrediction.bucket_time_utc
-                                ? `Jendela fitur terakhir: ${formatIsoShortUtc(
-                                    macroPrediction.bucket_time_utc
-                                  )}. `
-                                : ""}
-                              Untuk riset &amp; edukasi pasar (FR-10), bukan saran transaksi.
-                            </Footnote>
-                          </Section>
-
-                          <div className="min-w-0">
-                            <Section first label="Faktor penggerak makro">
-                              {macroPrediction.macro_drivers?.length > 0 ? (
-                                <div>
-                                  {macroPrediction.macro_drivers.map(
-                                    (d: any, idx: number) => {
-                                      const impactStr = String(d.impact_on_gold ?? "");
-                                      const driverTone: Tone = impactStr.includes("Bearish")
-                                        ? "red"
-                                        : impactStr.includes("Bullish")
-                                        ? "blue"
-                                        : "text";
-                                      return (
-                                        <DataRow
-                                          key={idx}
-                                          label={d.driver}
-                                          tone={driverTone}
-                                          bold
-                                        >
-                                          {d.value}{" "}
-                                          <span className="text-ex-muted font-normal">
-                                            · {impactStr}
+                                  : "Datar (Netral)"}
+                              </strong>{" "}
+                              {predReturnPct != null &&
+                                `(${predReturnPct >= 0 ? "+" : ""}${predReturnPct.toFixed(2)}% · Keyakinan ${
+                                  macroPrediction.confidence_pct ?? "n/a"
+                                }%)`}
+                            </span>
+                            <span className="text-[11px] text-ex-muted group-open:hidden">
+                              Lihat detail 4H
+                            </span>
+                            <span className="text-[11px] text-ex-muted hidden group-open:inline">
+                              Tutup detail
+                            </span>
+                          </summary>
+                          <div className="pt-3 space-y-4">
+                            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] gap-6">
+                              <Section first label="Proyeksi arah 4 jam (sekunder)">
+                                <Stat
+                                  label="Kesimpulan model 4H"
+                                  value={
+                                    macroPrediction.signal === "BULLISH"
+                                      ? "Menguat (Bullish)"
+                                      : macroPrediction.signal === "BEARISH"
+                                      ? "Melemah (Bearish)"
+                                      : "Datar (Netral)"
+                                  }
+                                  tone={signalTone}
+                                  size="xl"
+                                  sub={
+                                    <div className="space-y-1">
+                                      <div>
+                                        Target{" "}
+                                        <strong className="text-ex-text font-medium">
+                                          ${anchoredTargetPrice != null ? anchoredTargetPrice.toFixed(2) : "--"}
+                                        </strong>{" "}
+                                        {predReturnPct != null && (
+                                          <span>
+                                            ({predReturnPct >= 0 ? "+" : ""}
+                                            {predReturnPct.toFixed(2)}%
+                                            {anchoredDeltaUsd != null && anchoredDeltaPips != null
+                                              ? ` · ${anchoredDeltaUsd >= 0 ? "+" : "-"}$${Math.abs(
+                                                  anchoredDeltaUsd
+                                                ).toFixed(2)} / ${anchoredDeltaPips >= 0 ? "+" : ""}${anchoredDeltaPips} pips`
+                                              : ""}
+                                            )
                                           </span>
-                                        </DataRow>
-                                      );
-                                    }
-                                  )}
-                                </div>
-                              ) : (
-                                <EmptyNote>Data penggerak makro belum tersedia.</EmptyNote>
-                              )}
-                            </Section>
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] text-ex-muted">
+                                        Keyakinan {macroPrediction.confidence_pct ?? "n/a"}%
+                                        {typeof macroPrediction.threshold_pct === "number"
+                                          ? ` · Ambang sinyal ±${macroPrediction.threshold_pct.toFixed(2)}%`
+                                          : ""}
+                                        {predRefPrice != null
+                                          ? ` · Acuan $${predRefPrice.toFixed(2)}`
+                                          : ""}
+                                      </div>
+                                    </div>
+                                  }
+                                />
+                              </Section>
 
-                            <Section label="Validasi model (out-of-sample)">
-                              {significance ? (
-                                <div>
-                                  <DataRow label="Ketepatan arah signifikan" tone="blue" bold>
-                                    {(significance.hit_ratio_sig * 100).toFixed(1)}%{" "}
-                                    <span className="text-ex-muted font-normal">
-                                      (p={fmtP(significance.hit_ratio_pvalue)} ·{" "}
-                                      {significance.test_samples?.toLocaleString("id-ID") ?? "--"} sampel)
-                                    </span>
-                                  </DataRow>
-                                  <DataRow label="Korelasi peringkat (Rank IC)">
-                                    {typeof significance.rank_ic === "number"
-                                      ? significance.rank_ic.toFixed(3)
-                                      : significance.rank_ic}{" "}
-                                    <span className="text-ex-muted font-normal">
-                                      (p={fmtP(significance.rank_ic_pvalue)})
-                                    </span>
-                                  </DataRow>
-                                  <DataRow
-                                    label="Kontribusi sentimen berita"
-                                    tone={significance.sentiment_adds_value ? "blue" : "yellow"}
-                                    bold
-                                  >
-                                    {significance.sentiment_adds_value
-                                      ? "Terbukti melampaui makro"
-                                      : `Belum melampaui makro (p=${fmtP(
-                                          significance.paired_ic_test?.p_value
-                                        )})`}
-                                  </DataRow>
-                                </div>
-                              ) : (
-                                <EmptyNote>Laporan signifikansi belum tersedia.</EmptyNote>
-                              )}
-                            </Section>
+                              <div className="min-w-0">
+                                <Section first label="Faktor penggerak 4H">
+                                  {macroPrediction.macro_drivers?.length > 0 ? (
+                                    <div>
+                                      {macroPrediction.macro_drivers.map(
+                                        (d: any, idx: number) => {
+                                          const impactStr = String(d.impact_on_gold ?? "");
+                                          const driverTone: Tone = impactStr.includes("Bearish")
+                                            ? "red"
+                                            : impactStr.includes("Bullish")
+                                            ? "blue"
+                                            : "text";
+                                          return (
+                                            <DataRow
+                                              key={idx}
+                                              label={d.driver}
+                                              tone={driverTone}
+                                              bold
+                                            >
+                                              {d.value}{" "}
+                                              <span className="text-ex-muted font-normal">
+                                                · {impactStr}
+                                              </span>
+                                            </DataRow>
+                                          );
+                                        }
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <EmptyNote>Data penggerak makro belum tersedia.</EmptyNote>
+                                  )}
+                                </Section>
+                              </div>
+                            </div>
+                            <ModelExplainPanel
+                              significance={significance}
+                              currentSignal={macroPrediction?.signal ?? null}
+                            />
                           </div>
-                        </div>
-                        <ModelExplainPanel
-                          significance={significance}
-                          currentSignal={macroPrediction?.signal ?? null}
-                        />
-                      </>
-                    ) : (
-                      <EmptyNote>
-                        Prediksi belum tersedia — menunggu layanan analisis sentimen selesai.
-                      </EmptyNote>
-                    )}
+                        </details>
+                      ) : (
+                        <EmptyNote>
+                          Prediksi 4H sekunder belum tersedia.
+                        </EmptyNote>
+                      )}
+                    </Section>
                   </DockBody>
                 </>
               )}
@@ -1350,19 +1462,28 @@ export default function MarketTradingTerminal() {
                   <DockBody>
                     {visibleCalendarEvents.length > 0 ? (
                       <div className="text-xs tabular-nums">
-                        <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto_auto_auto] gap-3 text-ex-muted font-medium pb-2 border-b border-ex-border">
+                        <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto_auto_auto_auto] gap-3 text-ex-muted font-medium pb-2 border-b border-ex-border">
                           <span>Agenda Rilis</span>
                           <span>Waktu (UTC)</span>
                           <span className="text-right">Aktual</span>
+                          <span className="text-right hidden md:block">Prediksi Model</span>
                           <span className="text-right hidden sm:block">Sebelumnya</span>
                           <span className="text-right">Status</span>
                         </div>
                         {visibleCalendarEvents.slice(0, 14).map((ev, i) => {
                           const pending = isUpcomingEvent(ev);
+                          const evCodeNorm = String(ev.eventCode || ev.eventName || "").toLowerCase();
+                          const matchedFc =
+                            pending && eventForecasts?.forecasts
+                              ? eventForecasts.forecasts.find((fc) =>
+                                  evCodeNorm.includes(fc.event_code.toLowerCase()) ||
+                                  (fc.event_code === "pce" && evCodeNorm.includes("pce"))
+                                )
+                              : null;
                           return (
                             <div
                               key={`${ev.eventName}-${ev.dateUtc}-${i}`}
-                              className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto_auto_auto] gap-3 py-2 border-b border-ex-border/40 hover:bg-ex-surface/60 items-center"
+                              className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto_auto_auto_auto] gap-3 py-2 border-b border-ex-border/40 hover:bg-ex-surface/60 items-center"
                             >
                               <div className="flex items-center gap-2 min-w-0">
                                 <span
@@ -1384,6 +1505,40 @@ export default function MarketTradingTerminal() {
                                 {ev.actual != null
                                   ? formatMacroMetric(ev.actual, ev.eventCode || ev.eventName)
                                   : "--"}
+                              </span>
+                              <span className="text-right hidden md:inline min-w-[110px]">
+                                {matchedFc ? (
+                                  <span
+                                    className={`font-medium ${
+                                      matchedFc.xau_impact.expected_bias === "BULLISH"
+                                        ? "text-ex-blue"
+                                        : matchedFc.xau_impact.expected_bias === "BEARISH"
+                                        ? "text-ex-red"
+                                        : "text-ex-yellow"
+                                    }`}
+                                    title={`XAU ${matchedFc.xau_impact.expected_bias} (${matchedFc.xau_impact.expected_median_pips >= 0 ? "+" : ""}${matchedFc.xau_impact.expected_median_pips}p)`}
+                                  >
+                                    {matchedFc.event_code === "nfp"
+                                      ? `${Math.round(matchedFc.predicted_p50)}K`
+                                      : matchedFc.event_code === "fomc"
+                                      ? `${matchedFc.fomc_predicted_action ?? "HOLD"}`
+                                      : `${matchedFc.predicted_p50.toFixed(2)}%`}{" "}
+                                    <span className="text-[10px] text-ex-muted">
+                                      (
+                                      {(matchedFc.xau_impact.predicted_pips_p50 ??
+                                        matchedFc.xau_impact.expected_median_pips) >= 0
+                                        ? "+"
+                                        : ""}
+                                      {(
+                                        matchedFc.xau_impact.predicted_pips_p50 ??
+                                        matchedFc.xau_impact.expected_median_pips
+                                      ).toFixed(1)}
+                                      p)
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="text-ex-muted">--</span>
+                                )}
                               </span>
                               <span className="text-right text-ex-muted hidden sm:inline min-w-[68px]">
                                 {ev.previous != null
@@ -1602,6 +1757,34 @@ export default function MarketTradingTerminal() {
             </div>
           )}
         </div>
+        </div>
+
+        {agentOpen && (
+          <div
+            onClick={() => setAgentOpen(false)}
+            className="fixed inset-0 top-12 bg-black/45 z-30 md:hidden"
+          />
+        )}
+
+        <aside
+          className={`fixed md:static top-12 bottom-0 right-0 z-40 shrink-0 bg-ex-surface border-l border-ex-border overflow-hidden transition-[width,transform,opacity] duration-200 ease-out select-text ${
+            agentOpen
+              ? "w-full sm:w-[420px] xl:w-[450px] translate-x-0 opacity-100"
+              : "w-full sm:w-[420px] md:w-0 translate-x-full md:translate-x-0 opacity-0 pointer-events-none border-l-0"
+          }`}
+          aria-hidden={!agentOpen}
+        >
+          <div className="w-full sm:w-[420px] xl:w-[450px] h-full flex flex-col">
+            <AgentPanel
+              onClose={() => {
+                setAgentOpen(false);
+                try {
+                  localStorage.setItem("xau_terminal_agent_open", "false");
+                } catch {}
+              }}
+            />
+          </div>
+        </aside>
       </div>
     </div>
   );

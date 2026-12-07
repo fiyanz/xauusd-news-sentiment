@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadCalendarEvents } from "@/lib/calendar-loader";
+import { loadNormalizedCalendarWindow } from "@/lib/calendar-loader";
 import { getCandles } from "@/lib/candle-cache";
 import { apiBaseUrl } from "@/lib/paths";
 
@@ -53,24 +53,14 @@ export async function GET() {
   }
 
   // 2. Kalender makro 14 hari terakhir + jadwal mendatang, diurutkan event terdekat dulu.
-  const rawCalendar = loadCalendarEvents()
-    .filter((ev) => ev.impact === "HIGH" && ev.dateUtc >= nowSec - 14 * 86400)
-    .map((ev) => {
-      const isFuture = ev.dateUtc > nowSec;
-      return {
-        ...ev,
-        isFuture,
-        actual: isFuture ? null : ev.actual,
-        isSimulated: isFuture ? true : ev.isSimulated,
-      };
-    });
-  const upcomingCal = rawCalendar
-    .filter((ev) => ev.isFuture)
-    .sort((a, b) => a.dateUtc - b.dateUtc);
-  const releasedCal = rawCalendar
-    .filter((ev) => !ev.isFuture)
-    .sort((a, b) => b.dateUtc - a.dateUtc);
-  const calendar = [...upcomingCal, ...releasedCal].slice(0, 10);
+  const calendar = loadNormalizedCalendarWindow({
+    nowSec,
+    windowDays: 14,
+    maxEvents: 100,
+    impact: "HIGH",
+    sort: "upcoming-first",
+    limitOutput: 10,
+  });
 
   // 3. Posisi institusional CFTC COT.
   let cotReport: CotReportPayload | null = null;

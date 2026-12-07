@@ -128,3 +128,102 @@ export const newsArticles = pgTable(
     index("news_time_published_idx").on(table.timePublishedUtc.desc()),
   ]
 );
+
+/** Sesi percakapan AI Agent (Hermes-style). */
+export const agentSessions = pgTable("agent_sessions", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+/** Riwayat pesan per sesi termasuk tool calls & hasil JSON. */
+export const agentMessages = pgTable(
+  "agent_messages",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "cascade" }),
+    role: text("role").notNull(), // user | assistant | tool
+    content: text("content").notNull(),
+    toolCallsJson: text("tool_calls_json"),
+    decisionId: text("decision_id"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("agent_messages_session_idx").on(table.sessionId, table.createdAt),
+  ]
+);
+
+/** Memori persisten Agent (preferensi user, rezim pasar, pelajaran, watchlist). */
+export const agentMemories = pgTable(
+  "agent_memories",
+  {
+    id: text("id").primaryKey(),
+    scope: text("scope").notNull(), // user_pref | market_regime | lesson | watchlist
+    key: text("key").notNull(),
+    content: text("content").notNull(),
+    importance: integer("importance").notNull().default(3),
+    source: text("source").notNull().default("agent"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("agent_memories_scope_idx").on(table.scope, table.importance),
+  ]
+);
+
+/** Log keputusan EV Decision Engine & Auto-Briefing Agent. */
+export const agentDecisions = pgTable(
+  "agent_decisions",
+  {
+    id: text("id").primaryKey(),
+    triggerSource: text("trigger_source").notNull(), // chat | auto_news | pre_event | cli | manual
+    bias: text("bias").notNull(), // BULLISH | BEARISH | WAIT
+    entryPrice: doublePrecision("entry_price"),
+    stopLoss: doublePrecision("stop_loss"),
+    takeProfit: doublePrecision("take_profit"),
+    riskReward: doublePrecision("risk_reward"),
+    expectedValueR: doublePrecision("expected_value_r"),
+    confidencePct: doublePrecision("confidence_pct"),
+    evPayloadJson: text("ev_payload_json").notNull(),
+    llmNarrative: text("llm_narrative"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("agent_decisions_created_idx").on(table.createdAt),
+  ]
+);
+
+/** Proposal & eksekusi kontrak Deriv Multipliers (Demo) dengan konfirmasi 1-klik. */
+export const tradeExecutions = pgTable(
+  "trade_executions",
+  {
+    id: text("id").primaryKey(),
+    decisionId: text("decision_id").references(() => agentDecisions.id),
+    sessionId: text("session_id"),
+    derivAccountId: text("deriv_account_id"),
+    isVirtual: boolean("is_virtual").notNull().default(true),
+    contractType: text("contract_type").notNull(), // MULTUP | MULTDOWN
+    symbol: text("symbol").notNull().default("frxXAUUSD"),
+    stakeUsd: doublePrecision("stake_usd").notNull(),
+    multiplier: integer("multiplier").notNull().default(100),
+    stopLossUsd: doublePrecision("stop_loss_usd"),
+    takeProfitUsd: doublePrecision("take_profit_usd"),
+    proposalId: text("proposal_id"),
+    derivContractId: text("deriv_contract_id"),
+    entrySpot: doublePrecision("entry_spot"),
+    exitSpot: doublePrecision("exit_spot"),
+    pnlUsd: doublePrecision("pnl_usd"),
+    expectedValueR: doublePrecision("expected_value_r"),
+    status: text("status").notNull().default("pending_approval"), // pending_approval | rejected | open | closed | failed
+    reason: text("reason"),
+    guardrailJson: text("guardrail_json"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("trade_executions_status_idx").on(table.status, table.createdAt),
+  ]
+);

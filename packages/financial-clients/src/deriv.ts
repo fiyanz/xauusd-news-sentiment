@@ -277,3 +277,450 @@ export class DerivClient {
     this.pending.clear();
   }
 }
+
+// ---------------------------------------------------------------------------
+// DerivTradingClient — khusus akun Demo Deriv (Multipliers frxXAUUSD)
+// ---------------------------------------------------------------------------
+
+export interface DerivAuthAccount {
+  loginId: string;
+  currency: string;
+  balance: number;
+  isVirtual: boolean;
+  scopes: string[];
+}
+
+export interface DerivMultiplierProposal {
+  proposalId: string;
+  askPrice: number;
+  spot: number;
+  payout: number;
+  commission: number | null;
+  longcode: string;
+}
+
+export interface DerivBuyResult {
+  contractId: string;
+  transactionId: string | null;
+  buyPrice: number;
+  balanceAfter: number | null;
+  longcode: string;
+}
+
+export interface DerivOpenContract {
+  contractId: string;
+  symbol: string;
+  contractType: string;
+  buyPrice: number;
+  currentSpot: number | null;
+  entrySpot: number | null;
+  exitSpot: number | null;
+  profit: number;
+  isSold: boolean;
+  status: string;
+}
+
+export interface DerivTradingTransport {
+  send(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  close(): void;
+}
+
+export interface DerivTradingClientOptions {
+  appId: string;
+  token: string;
+  url?: string;
+  allowRealAccount?: boolean; // default strict false (Demo only)
+  transport?: DerivTradingTransport;
+}
+
+/**
+ * Klien trading WebSocket terautentikasi Deriv (Multipliers MULTUP/MULTDOWN).
+ * Terpisah dari koneksi stream publik agar token tidak pernah tercampur.
+ * Default mewajibkan `is_virtual === 1` (akun Demo) sebelum order diizinkan.
+ */
+export class DerivTradingClient {
+  private readonly appId: string;
+  private readonly defaultLegacyUrl: string;
+  private resolvedWsUrl: string | null = null;
+  private readonly token: string;
+  private readonly allowRealAccount: boolean;
+  private readonly customTransport?: DerivTradingTransport;
+  private ws: WebSocket | null = null;
+  private nextId = 1;
+  private pending = new Map<number, PendingRequest>();
+  private authorizedAccount: DerivAuthAccount | null = null;
+
+  constructor(options: DerivTradingClientOptions) {
+    if (!options.appId) throw new Error("DerivTradingClient butuh appId");
+    if (!options.token) throw new Error("DerivTradingClient butuh token");
+    this.appId = options.appId;
+    this.defaultLegacyUrl =
+      options.url ?? `wss://ws.derivws.com/websockets/v3?app_id=${encodeURIComponent(options.appId)}`;
+    this.token = options.token;
+    this.allowRealAccount = options.allowRealAccount === true;
+    this.customTransport = options.transport;
+  }
+
+  private usesPatOtpFlow(): boolean {
+    return this.token.startsWith("pat_") && !this.customTransport;
+  }
+
+  private async resolvePatOtpAccount(): Promise<{ account: DerivAuthAccount; wsUrl: string }> {
+    const headers = {
+      Authorization: `Bearer ${this.token}`,
+      "Deriv-App-ID": this.appId,
+    };
+    const accRes = await fetch("https://api.derivws.com/trading/v1/options/accounts", {
+      headers,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!accRes.ok) {
+      throw new Error(`Deriv Options accounts HTTP ${accRes.status}`);
+    }
+    const accJson = (await accRes.json()) as {
+      data?: Array<{
+        account_id?: string;
+        balance?: string | number;
+        currency?: string;
+        account_type?: string;
+        status?: string;
+      }>;
+    };
+    const accounts = accJson.data ?? [];
+    if (accounts.length === 0) {
+      throw new Error("Token Deriv tidak memiliki akun Options aktif.");
+    }
+    const demoAccount = accounts.find((a) => a.account_type === "demo" && a.status === "active")
+      ?? accounts.find((a) => a.account_type === "demo");
+    const chosen = demoAccount ?? (this.allowRealAccount ? accounts[0] : null);
+    if (!chosen || !chosen.account_id) {
+      throw new Error("Tidak ditemukan akun Demo Deriv (account_type=demo). Sistem dikunci khusus akun Demo.");
+    }
+
+    const otpRes = await fetch(
+      `https://api.derivws.com/trading/v1/options/accounts/${encodeURIComponent(chosen.account_id)}/otp`,
+      { method: "POST", headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }
+    );
+    if (!otpRes.ok) {
+      throw new Error(`Deriv OTP gagal HTTP ${otpRes.status}`);
+    }
+    const otpJson = (await otpRes.json()) as { data?: { url?: string } };
+    const wsUrl = otpJson.data?.url;
+    if (!wsUrl) {
+      throw new Error("Deriv OTP tidak mengembalikan URL WebSocket.");
+    }
+
+    const isVirtual = chosen.account_type === "demo";
+    return {
+      wsUrl,
+      account: {
+        loginId: chosen.account_id,
+        currency: chosen.currency ?? "USD",
+        balance: Number(chosen.balance ?? 0),
+        isVirtual,
+        scopes: ["trade"],
+      },
+    };
+  }
+
+  private async ensureWsConnected(timeoutMs = 15_000): Promise<void> {
+    if (this.customTransport) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
+
+    const targetUrl = this.resolvedWsUrl ?? this.defaultLegacyUrl;
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+      const ws = new WebSocket(targetUrl);
+      this.ws = ws;
+      ws.addEventListener("message", (event: MessageEvent) => {
+        const raw = typeof event.data === "string" ? event.data : "";
+        let payload: Record<string, unknown>;
+        try {
+          payload = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        const reqId = typeof payload.req_id === "number" ? payload.req_id : null;
+        if (reqId === null) return;
+        const p = this.pending.get(reqId);
+        if (!p) return;
+        this.pending.delete(reqId);
+        clearTimeout(p.timer);
+        if (payload.error) {
+          const err = payload.error as { message?: string };
+          p.reject(new Error(err.message ?? "Deriv trading error"));
+        } else {
+          p.resolve(payload);
+        }
+      });
+      ws.addEventListener("close", () => {
+        this.ws = null;
+        this.authorizedAccount = null;
+        for (const p of this.pending.values()) {
+          clearTimeout(p.timer);
+          p.reject(new Error("Deriv trading WebSocket tertutup"));
+        }
+        this.pending.clear();
+      });
+    }
+
+    const ws = this.ws!;
+    if (ws.readyState === WebSocket.OPEN) return;
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("Deriv trading WebSocket timeout"));
+      }, timeoutMs);
+      const onOpen = () => {
+        cleanup();
+        resolve();
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error("Deriv trading WebSocket gagal terhubung"));
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        ws.removeEventListener("open", onOpen);
+        ws.removeEventListener("close", onClose);
+      };
+      ws.addEventListener("open", onOpen);
+      ws.addEventListener("close", onClose);
+    });
+  }
+
+  private async rpc(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (this.customTransport) {
+      return this.customTransport.send(payload);
+    }
+    await this.ensureWsConnected();
+    const id = this.nextId++;
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Deriv trading request ${id} timeout`));
+      }, REQUEST_TIMEOUT_MS);
+      this.pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        timer,
+      });
+      this.ws!.send(JSON.stringify({ ...payload, req_id: id }));
+    });
+  }
+
+  async authorize(): Promise<DerivAuthAccount> {
+    if (this.usesPatOtpFlow()) {
+      const { account, wsUrl } = await this.resolvePatOtpAccount();
+      this.resolvedWsUrl = wsUrl;
+      const balRes = await this.rpc({ balance: 1 });
+      const bal = balRes.balance as { balance?: number; currency?: string; loginid?: string } | undefined;
+      const verified: DerivAuthAccount = {
+        ...account,
+        loginId: bal?.loginid ?? account.loginId,
+        currency: bal?.currency ?? account.currency,
+        balance: bal?.balance !== undefined ? Number(bal.balance) : account.balance,
+      };
+      this.authorizedAccount = verified;
+      return verified;
+    }
+
+    const res = await this.rpc({ authorize: this.token });
+    const auth = res.authorize as {
+      loginid?: string;
+      currency?: string;
+      balance?: number;
+      is_virtual?: number;
+      scopes?: string[];
+    } | undefined;
+    if (!auth || !auth.loginid) {
+      throw new Error("Respons authorize Deriv tidak valid");
+    }
+    const isVirtual = auth.is_virtual === 1;
+    if (!isVirtual && !this.allowRealAccount) {
+      throw new Error(
+        `Ditolak: token milik akun Real (${auth.loginid}). Sistem dikunci khusus akun Demo Deriv (is_virtual=1).`
+      );
+    }
+    const account: DerivAuthAccount = {
+      loginId: auth.loginid,
+      currency: auth.currency ?? "USD",
+      balance: Number(auth.balance ?? 0),
+      isVirtual,
+      scopes: Array.isArray(auth.scopes) ? auth.scopes : [],
+    };
+    this.authorizedAccount = account;
+    return account;
+  }
+
+  private async ensureDemoAuthorized(): Promise<DerivAuthAccount> {
+    if (this.authorizedAccount) {
+      if (!this.authorizedAccount.isVirtual && !this.allowRealAccount) {
+        throw new Error("Hanya akun Demo Deriv yang diizinkan.");
+      }
+      return this.authorizedAccount;
+    }
+    return this.authorize();
+  }
+
+  async getBalance(): Promise<{ balance: number; currency: string; loginId: string }> {
+    const acc = await this.ensureDemoAuthorized();
+    const res = await this.rpc({ balance: 1 });
+    const bal = res.balance as { balance?: number; currency?: string; loginid?: string } | undefined;
+    return {
+      balance: Number(bal?.balance ?? acc.balance),
+      currency: bal?.currency ?? acc.currency,
+      loginId: bal?.loginid ?? acc.loginId,
+    };
+  }
+
+  async proposeMultiplier(params: {
+    symbol: string;
+    contractType: "MULTUP" | "MULTDOWN";
+    stakeUsd: number;
+    multiplier: number;
+    stopLossUsd?: number | null;
+    takeProfitUsd?: number | null;
+    currency?: string;
+  }): Promise<DerivMultiplierProposal> {
+    const acc = await this.ensureDemoAuthorized();
+    const limitOrder: Record<string, number> = {};
+    if (typeof params.stopLossUsd === "number" && params.stopLossUsd > 0) {
+      limitOrder.stop_loss = Number(params.stopLossUsd.toFixed(2));
+    }
+    if (typeof params.takeProfitUsd === "number" && params.takeProfitUsd > 0) {
+      limitOrder.take_profit = Number(params.takeProfitUsd.toFixed(2));
+    }
+
+    const reqPayload: Record<string, unknown> = {
+      proposal: 1,
+      amount: Number(params.stakeUsd.toFixed(2)),
+      basis: "stake",
+      contract_type: params.contractType,
+      currency: params.currency ?? acc.currency ?? "USD",
+      ...(this.usesPatOtpFlow()
+        ? { underlying_symbol: params.symbol }
+        : { symbol: params.symbol }),
+      multiplier: params.multiplier,
+      ...(Object.keys(limitOrder).length > 0 ? { limit_order: limitOrder } : {}),
+    };
+
+    const res = await this.rpc(reqPayload);
+    const prop = res.proposal as {
+      id?: string;
+      ask_price?: number;
+      spot?: number;
+      payout?: number;
+      commission?: number;
+      longcode?: string;
+    } | undefined;
+    if (!prop?.id) {
+      throw new Error("Deriv gagal membuat proposal kontrak multiplier");
+    }
+    return {
+      proposalId: prop.id,
+      askPrice: Number(prop.ask_price ?? params.stakeUsd),
+      spot: Number(prop.spot ?? 0),
+      payout: Number(prop.payout ?? 0),
+      commission: prop.commission !== undefined ? Number(prop.commission) : null,
+      longcode: String(prop.longcode ?? ""),
+    };
+  }
+
+  async buyContract(proposalId: string, price: number): Promise<DerivBuyResult> {
+    await this.ensureDemoAuthorized();
+    const res = await this.rpc({
+      buy: proposalId,
+      price: Number(price.toFixed(2)),
+    });
+    const buy = res.buy as {
+      contract_id?: number | string;
+      transaction_id?: number | string;
+      buy_price?: number;
+      balance_after?: number;
+      longcode?: string;
+    } | undefined;
+    if (!buy?.contract_id) {
+      throw new Error("Deriv buy tidak mengembalikan contract_id");
+    }
+    return {
+      contractId: String(buy.contract_id),
+      transactionId: buy.transaction_id !== undefined ? String(buy.transaction_id) : null,
+      buyPrice: Number(buy.buy_price ?? price),
+      balanceAfter: buy.balance_after !== undefined ? Number(buy.balance_after) : null,
+      longcode: String(buy.longcode ?? ""),
+    };
+  }
+
+  async sellContract(contractId: string, minPrice: number = 0): Promise<{ soldFor: number; transactionId: string | null }> {
+    await this.ensureDemoAuthorized();
+    const res = await this.rpc({
+      sell: Number(contractId),
+      price: Number(minPrice.toFixed(2)),
+    });
+    const sell = res.sell as { sold_for?: number; transaction_id?: number | string } | undefined;
+    if (!sell) throw new Error("Deriv sell gagal");
+    return {
+      soldFor: Number(sell.sold_for ?? 0),
+      transactionId: sell.transaction_id !== undefined ? String(sell.transaction_id) : null,
+    };
+  }
+
+  async getOpenContract(contractId: string): Promise<DerivOpenContract> {
+    await this.ensureDemoAuthorized();
+    const res = await this.rpc({
+      proposal_open_contract: 1,
+      contract_id: Number(contractId),
+    });
+    const poc = res.proposal_open_contract as {
+      contract_id?: number | string;
+      underlying?: string;
+      contract_type?: string;
+      buy_price?: number;
+      current_spot?: number;
+      entry_spot?: number;
+      exit_tick?: number;
+      profit?: number;
+      is_sold?: number;
+      status?: string;
+    } | undefined;
+    if (!poc) throw new Error("Kontrak tidak ditemukan di Deriv");
+    return {
+      contractId: String(poc.contract_id ?? contractId),
+      symbol: String(poc.underlying ?? "frxXAUUSD"),
+      contractType: String(poc.contract_type ?? "MULTUP"),
+      buyPrice: Number(poc.buy_price ?? 0),
+      currentSpot: poc.current_spot !== undefined ? Number(poc.current_spot) : null,
+      entrySpot: poc.entry_spot !== undefined ? Number(poc.entry_spot) : null,
+      exitSpot: poc.exit_tick !== undefined ? Number(poc.exit_tick) : null,
+      profit: Number(poc.profit ?? 0),
+      isSold: poc.is_sold === 1,
+      status: String(poc.status ?? "open"),
+    };
+  }
+
+  async getPortfolio(symbol?: string): Promise<Array<{ contractId: string; symbol: string; contractType: string; buyPrice: number; longcode: string }>> {
+    await this.ensureDemoAuthorized();
+    const res = await this.rpc({ portfolio: 1 });
+    const contracts = (res.portfolio as { contracts?: Array<Record<string, unknown>> } | undefined)?.contracts ?? [];
+    return contracts
+      .filter((c) => !symbol || String(c.symbol ?? "") === symbol)
+      .map((c) => ({
+        contractId: String(c.contract_id ?? ""),
+        symbol: String(c.symbol ?? ""),
+        contractType: String(c.contract_type ?? ""),
+        buyPrice: Number(c.buy_price ?? 0),
+        longcode: String(c.longcode ?? ""),
+      }));
+  }
+
+  close(): void {
+    if (this.customTransport) {
+      this.customTransport.close();
+      return;
+    }
+    this.ws?.close();
+    this.ws = null;
+    this.authorizedAccount = null;
+  }
+}

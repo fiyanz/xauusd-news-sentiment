@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
-import { FinancialClient } from "@repo/financial-clients";
+import { FinancialClient, createHttpSentimentPeer } from "@repo/financial-clients";
 
 /** Muat `.env` dari repo root (turbo menjalankan task dengan cwd = package). */
 function loadEnv(): void {
@@ -50,9 +50,11 @@ const { default: analyticsRoutes } = await import("./routes/analytics.js");
 const { default: reportsRoutes } = await import("./routes/reports.js");
 const { default: newsRoutes } = await import("./routes/news.js");
 const { default: pipelineRoutes } = await import("./routes/pipeline.js");
+const { default: agentRoutes } = await import("./routes/agent.js");
 
 const fastify = Fastify({ logger: true });
 const client = new FinancialClient();
+const sentimentPeer = createHttpSentimentPeer();
 
 /**
  * Origin web yang diizinkan. Default localhost:3000; bisa daftar dipisah koma
@@ -70,11 +72,12 @@ await fastify.register(cors, {
 await fastify.register(systemRoutes);
 await fastify.register(marketRoutes, { client });
 await fastify.register(derivSseRoutes);
-await fastify.register(calendarRoutes, { client });
-await fastify.register(analyticsRoutes, { client });
+await fastify.register(calendarRoutes, { client, sentimentPeer });
+await fastify.register(analyticsRoutes, { client, sentimentPeer });
 await fastify.register(reportsRoutes, { client });
 await fastify.register(newsRoutes);
-await fastify.register(pipelineRoutes);
+await fastify.register(pipelineRoutes, { sentimentPeer });
+await fastify.register(agentRoutes, { client, sentimentPeer });
 
 const port = Number(process.env.PORT_API) || 4000;
 try {

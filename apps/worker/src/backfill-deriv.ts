@@ -8,7 +8,7 @@
  * DB target dibaca dari .env (DATABASE_URL). Idempotent: onConflictDoNothing(id).
  */
 import { DerivClient } from "@repo/financial-clients";
-import { db, priceCandles, sql } from "@repo/database";
+import { db, priceCandles, sql, upsertDrizzlePriceCandles } from "@repo/database";
 
 const SYMBOL = "frxXAUUSD";
 const TFS = [
@@ -20,7 +20,6 @@ const TFS = [
 const PAGE = 5000; // maksimum count ticks_history Deriv
 const MAX_PAGES = 40; // batas aman agar tidak loop tak hingga
 const DELAY_MS = 1200; // jeda antar-request (hormati rate limit Deriv)
-const BATCH = 500; // ukuran batch insert (aman untuk DB managed)
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -34,7 +33,6 @@ async function backfillTf(deriv: DerivClient, tf: string, gran: number): Promise
     if (candles.length === 0) break;
 
     const rows = candles.map((c) => ({
-      id: `XAUUSD_${tf}_${c.epoch}`,
       symbol: "XAUUSD",
       timeframe: tf,
       timestampUtc: c.epoch,
@@ -43,11 +41,9 @@ async function backfillTf(deriv: DerivClient, tf: string, gran: number): Promise
       low: c.low,
       close: c.close,
       volume: 0,
-      source: "deriv-cfd",
+      source: "deriv-cfd" as const,
     }));
-    for (let i = 0; i < rows.length; i += BATCH) {
-      await db.insert(priceCandles).values(rows.slice(i, i + BATCH)).onConflictDoNothing();
-    }
+    await upsertDrizzlePriceCandles(rows, "skip-existing");
     total += rows.length;
     const oldest = Math.min(...candles.map((c) => c.epoch));
     console.log(
