@@ -1,0 +1,4518 @@
+{
+  "status": "ok",
+  "model_engine": "pytorch_deep_learning",
+  "generated_at_utc": "2026-12-07T09:15:57.510129+00:00",
+  "evaluation_method": "expanding_window_walk_forward_cv",
+  "events": {
+    "nfp": {
+      "model_engine": "pytorch_deep_learning",
+      "selected_model": "PyTorch_LSTM",
+      "selected_backbone": "lstm",
+      "n_oos": 106,
+      "mae_model": 600.8734,
+      "mae_baseline": 614.9906,
+      "rmse_model": 2939.6696,
+      "rmse_baseline": 2941.4071,
+      "mae_skill_pct": 2.3,
+      "direction_hit_rate_pct": 61.3,
+      "direction_pvalue": 0.02502,
+      "interval_80_coverage_pct": 58.5,
+      "brier_score": null,
+      "baseline_brier_score": null,
+      "beats_baseline": true,
+      "edge_status": "moderate",
+      "candidates": {
+        "PyTorch_LSTM": {
+          "mae": 600.8734,
+          "rmse": 2939.6696,
+          "mae_skill_pct": 2.3,
+          "pinball_loss": 284.9041,
+          "direction_hit_rate_pct": 61.3,
+          "direction_pvalue": 0.02502,
+          "interval_80_coverage_pct": 58.5
+        },
+        "PyTorch_GRU": {
+          "mae": 606.2084,
+          "rmse": 2939.7619,
+          "mae_skill_pct": 1.43,
+          "pinball_loss": 288.0293,
+          "direction_hit_rate_pct": 57.5,
+          "direction_pvalue": 0.14478,
+          "interval_80_coverage_pct": 53.8
+        },
+        "PyTorch_TemporalTransformer": {
+          "mae": 608.9978,
+          "rmse": 2940.9176,
+          "mae_skill_pct": 0.97,
+          "pinball_loss": 289.621,
+          "direction_hit_rate_pct": 59.4,
+          "direction_pvalue": 0.06446,
+          "interval_80_coverage_pct": 55.7
+        }
+      },
+      "training_history": {
+        "best_epoch": 10,
+        "best_val_loss": 0.21452,
+        "epochs": [
+          {
+            "epoch": 1,
+            "train_loss": 0.43159,
+            "val_loss": 0.28661
+          },
+          {
+            "epoch": 2,
+            "train_loss": 0.36459,
+            "val_loss": 0.25278
+          },
+          {
+            "epoch": 3,
+            "train_loss": 0.32214,
+            "val_loss": 0.23184
+          },
+          {
+            "epoch": 4,
+            "train_loss": 0.30715,
+            "val_loss": 0.22244
+          },
+          {
+            "epoch": 5,
+            "train_loss": 0.29585,
+            "val_loss": 0.21825
+          },
+          {
+            "epoch": 6,
+            "train_loss": 0.28786,
+            "val_loss": 0.21637
+          },
+          {
+            "epoch": 7,
+            "train_loss": 0.27989,
+            "val_loss": 0.21545
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.28056,
+            "val_loss": 0.21481
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.27586,
+            "val_loss": 0.21458
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.27066,
+            "val_loss": 0.21452
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.26854,
+            "val_loss": 0.21462
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.26428,
+            "val_loss": 0.21496
+          },
+          {
+            "epoch": 13,
+            "train_loss": 0.26518,
+            "val_loss": 0.21533
+          },
+          {
+            "epoch": 14,
+            "train_loss": 0.26511,
+            "val_loss": 0.21567
+          },
+          {
+            "epoch": 15,
+            "train_loss": 0.26019,
+            "val_loss": 0.21607
+          },
+          {
+            "epoch": 16,
+            "train_loss": 0.25787,
+            "val_loss": 0.21686
+          },
+          {
+            "epoch": 17,
+            "train_loss": 0.25125,
+            "val_loss": 0.21823
+          },
+          {
+            "epoch": 18,
+            "train_loss": 0.24572,
+            "val_loss": 0.22029
+          },
+          {
+            "epoch": 19,
+            "train_loss": 0.24784,
+            "val_loss": 0.22217
+          },
+          {
+            "epoch": 20,
+            "train_loss": 0.24224,
+            "val_loss": 0.22439
+          },
+          {
+            "epoch": 21,
+            "train_loss": 0.24617,
+            "val_loss": 0.22608
+          },
+          {
+            "epoch": 22,
+            "train_loss": 0.24064,
+            "val_loss": 0.22732
+          },
+          {
+            "epoch": 23,
+            "train_loss": 0.2361,
+            "val_loss": 0.22816
+          },
+          {
+            "epoch": 24,
+            "train_loss": 0.23257,
+            "val_loss": 0.22896
+          },
+          {
+            "epoch": 25,
+            "train_loss": 0.23185,
+            "val_loss": 0.22959
+          },
+          {
+            "epoch": 26,
+            "train_loss": 0.23234,
+            "val_loss": 0.23029
+          },
+          {
+            "epoch": 27,
+            "train_loss": 0.22998,
+            "val_loss": 0.23102
+          },
+          {
+            "epoch": 28,
+            "train_loss": 0.22465,
+            "val_loss": 0.23159
+          },
+          {
+            "epoch": 29,
+            "train_loss": 0.22472,
+            "val_loss": 0.23267
+          },
+          {
+            "epoch": 30,
+            "train_loss": 0.22301,
+            "val_loss": 0.23435
+          },
+          {
+            "epoch": 31,
+            "train_loss": 0.2276,
+            "val_loss": 0.23538
+          },
+          {
+            "epoch": 32,
+            "train_loss": 0.21942,
+            "val_loss": 0.2356
+          },
+          {
+            "epoch": 33,
+            "train_loss": 0.22686,
+            "val_loss": 0.23491
+          },
+          {
+            "epoch": 34,
+            "train_loss": 0.21974,
+            "val_loss": 0.23377
+          },
+          {
+            "epoch": 35,
+            "train_loss": 0.21592,
+            "val_loss": 0.23271
+          },
+          {
+            "epoch": 36,
+            "train_loss": 0.21873,
+            "val_loss": 0.23163
+          },
+          {
+            "epoch": 37,
+            "train_loss": 0.21641,
+            "val_loss": 0.23073
+          },
+          {
+            "epoch": 38,
+            "train_loss": 0.20863,
+            "val_loss": 0.23009
+          },
+          {
+            "epoch": 39,
+            "train_loss": 0.21233,
+            "val_loss": 0.23005
+          },
+          {
+            "epoch": 40,
+            "train_loss": 0.21429,
+            "val_loss": 0.2306
+          },
+          {
+            "epoch": 41,
+            "train_loss": 0.21035,
+            "val_loss": 0.23073
+          },
+          {
+            "epoch": 42,
+            "train_loss": 0.21163,
+            "val_loss": 0.23077
+          },
+          {
+            "epoch": 43,
+            "train_loss": 0.20807,
+            "val_loss": 0.2315
+          },
+          {
+            "epoch": 44,
+            "train_loss": 0.20847,
+            "val_loss": 0.2321
+          },
+          {
+            "epoch": 45,
+            "train_loss": 0.21189,
+            "val_loss": 0.23286
+          },
+          {
+            "epoch": 46,
+            "train_loss": 0.20815,
+            "val_loss": 0.23335
+          },
+          {
+            "epoch": 47,
+            "train_loss": 0.20947,
+            "val_loss": 0.23362
+          },
+          {
+            "epoch": 48,
+            "train_loss": 0.2108,
+            "val_loss": 0.23378
+          },
+          {
+            "epoch": 49,
+            "train_loss": 0.20943,
+            "val_loss": 0.23391
+          },
+          {
+            "epoch": 50,
+            "train_loss": 0.20658,
+            "val_loss": 0.23395
+          },
+          {
+            "epoch": 51,
+            "train_loss": 0.21232,
+            "val_loss": 0.23394
+          },
+          {
+            "epoch": 52,
+            "train_loss": 0.21062,
+            "val_loss": 0.23391
+          },
+          {
+            "epoch": 53,
+            "train_loss": 0.21306,
+            "val_loss": 0.23388
+          },
+          {
+            "epoch": 54,
+            "train_loss": 0.20501,
+            "val_loss": 0.23388
+          },
+          {
+            "epoch": 55,
+            "train_loss": 0.20864,
+            "val_loss": 0.23388
+          }
+        ]
+      },
+      "fold_history": [
+        {
+          "fold": 1,
+          "train_n": 82,
+          "val_n": 14,
+          "test_n": 26,
+          "train_span": "2010-03-05..2016-12-02",
+          "test_span": "2018-03-02..2020-04-03",
+          "oos_metric_name": "MAE",
+          "oos_metric": 176.7542,
+          "baseline_metric": 193.4231
+        },
+        {
+          "fold": 2,
+          "train_n": 104,
+          "val_n": 18,
+          "test_n": 27,
+          "train_span": "2010-03-05..2018-10-05",
+          "test_span": "2020-05-01..2022-07-01",
+          "oos_metric_name": "MAE",
+          "oos_metric": 1971.4362,
+          "baseline_metric": 1993.6296
+        },
+        {
+          "fold": 3,
+          "train_n": 127,
+          "val_n": 22,
+          "test_n": 26,
+          "train_span": "2010-03-05..2020-09-04",
+          "test_span": "2022-08-05..2024-09-06",
+          "oos_metric_name": "MAE",
+          "oos_metric": 95.7414,
+          "baseline_metric": 104.4231
+        },
+        {
+          "fold": 4,
+          "train_n": 149,
+          "val_n": 26,
+          "test_n": 27,
+          "train_span": "2010-03-05..2022-07-01",
+          "test_span": "2024-10-04..2026-12-04",
+          "oos_metric_name": "MAE",
+          "oos_metric": 125.1448,
+          "baseline_metric": 133.963
+        }
+      ],
+      "oos_history": [
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-01-03T13:30:00+00:00",
+          "actual_value": 237.0,
+          "previous_value": 134.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-01-03",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 178.1892,
+          "predicted_p10": 28.4795,
+          "predicted_p25": 94.9069,
+          "predicted_p75": 241.5388,
+          "predicted_p90": 285.7079,
+          "abs_error": 58.8108,
+          "signed_error": 58.8108,
+          "baseline_abs_error": 103.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-02-07T13:30:00+00:00",
+          "actual_value": -48.0,
+          "previous_value": 237.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-02-07",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 225.7582,
+          "predicted_p10": 89.3522,
+          "predicted_p25": 153.6168,
+          "predicted_p75": 298.3185,
+          "predicted_p90": 333.8894,
+          "abs_error": 273.7582,
+          "signed_error": -273.7582,
+          "baseline_abs_error": 285.0,
+          "within_80_interval": false,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-03-07T13:30:00+00:00",
+          "actual_value": 42.0,
+          "previous_value": -48.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-03-07",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 36.9905,
+          "predicted_p10": -157.0427,
+          "predicted_p25": -90.0993,
+          "predicted_p75": 105.6631,
+          "predicted_p90": 116.2586,
+          "abs_error": 5.0095,
+          "signed_error": 5.0095,
+          "baseline_abs_error": 90.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-04-04T12:30:00+00:00",
+          "actual_value": 67.0,
+          "previous_value": 42.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-04-04",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 101.849,
+          "predicted_p10": -59.7987,
+          "predicted_p25": -18.7317,
+          "predicted_p75": 164.9206,
+          "predicted_p90": 194.4171,
+          "abs_error": 34.849,
+          "signed_error": -34.849,
+          "baseline_abs_error": 25.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-05-02T12:30:00+00:00",
+          "actual_value": 108.0,
+          "previous_value": 67.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-05-02",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 116.1774,
+          "predicted_p10": -68.638,
+          "predicted_p25": -6.1412,
+          "predicted_p75": 191.2616,
+          "predicted_p90": 213.058,
+          "abs_error": 8.1774,
+          "signed_error": -8.1774,
+          "baseline_abs_error": 41.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-06-06T12:30:00+00:00",
+          "actual_value": 13.0,
+          "previous_value": 108.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-06-06",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 142.4186,
+          "predicted_p10": 3.2197,
+          "predicted_p25": 38.5006,
+          "predicted_p75": 205.9917,
+          "predicted_p90": 256.5544,
+          "abs_error": 129.4186,
+          "signed_error": -129.4186,
+          "baseline_abs_error": 95.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-07-04T12:30:00+00:00",
+          "actual_value": -20.0,
+          "previous_value": 13.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-07-04",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 80.0057,
+          "predicted_p10": -76.8552,
+          "predicted_p25": -27.434,
+          "predicted_p75": 152.2163,
+          "predicted_p90": 153.4262,
+          "abs_error": 100.0057,
+          "signed_error": -100.0057,
+          "baseline_abs_error": 33.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-08-01T12:30:00+00:00",
+          "actual_value": 64.0,
+          "previous_value": -20.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-08-01",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 71.2114,
+          "predicted_p10": -127.7128,
+          "predicted_p25": -49.1483,
+          "predicted_p75": 145.0536,
+          "predicted_p90": 176.5581,
+          "abs_error": 7.2114,
+          "signed_error": -7.2114,
+          "baseline_abs_error": 84.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-09-05T12:30:00+00:00",
+          "actual_value": -70.0,
+          "previous_value": 64.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-09-05",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 111.9359,
+          "predicted_p10": -15.1437,
+          "predicted_p25": 12.8741,
+          "predicted_p75": 171.0313,
+          "predicted_p90": 208.883,
+          "abs_error": 181.9359,
+          "signed_error": -181.9359,
+          "baseline_abs_error": 134.0,
+          "within_80_interval": false,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-10-03T12:30:00+00:00",
+          "actual_value": 76.0,
+          "previous_value": -70.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-10-03",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 3.9334,
+          "predicted_p10": -152.3584,
+          "predicted_p25": -109.2101,
+          "predicted_p75": 70.7651,
+          "predicted_p90": 94.5788,
+          "abs_error": 72.0666,
+          "signed_error": 72.0666,
+          "baseline_abs_error": 146.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-11-07T13:30:00+00:00",
+          "actual_value": -140.0,
+          "previous_value": 76.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-11-07",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 148.6099,
+          "predicted_p10": -19.845,
+          "predicted_p25": 39.6807,
+          "predicted_p75": 217.9904,
+          "predicted_p90": 244.5839,
+          "abs_error": 288.6099,
+          "signed_error": -288.6099,
+          "baseline_abs_error": 216.0,
+          "within_80_interval": false,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2025-12-05T13:30:00+00:00",
+          "actual_value": 41.0,
+          "previous_value": -140.0,
+          "source": "oos_walk_forward",
+          "release_date": "2025-12-05",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": -59.7598,
+          "predicted_p10": -214.3731,
+          "predicted_p25": -169.1292,
+          "predicted_p75": 8.9615,
+          "predicted_p90": 25.5304,
+          "abs_error": 100.7598,
+          "signed_error": 100.7598,
+          "baseline_abs_error": 181.0,
+          "within_80_interval": false,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-01-02T13:30:00+00:00",
+          "actual_value": -17.0,
+          "previous_value": 41.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-01-02",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 107.9859,
+          "predicted_p10": -56.0836,
+          "predicted_p25": 3.2066,
+          "predicted_p75": 175.0347,
+          "predicted_p90": 217.7017,
+          "abs_error": 124.9859,
+          "signed_error": -124.9859,
+          "baseline_abs_error": 58.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-02-06T13:30:00+00:00",
+          "actual_value": 160.0,
+          "previous_value": -17.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-02-06",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 61.3934,
+          "predicted_p10": -143.349,
+          "predicted_p25": -41.7749,
+          "predicted_p75": 125.1201,
+          "predicted_p90": 182.6573,
+          "abs_error": 98.6066,
+          "signed_error": 98.6066,
+          "baseline_abs_error": 177.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-03-06T13:30:00+00:00",
+          "actual_value": -156.0,
+          "previous_value": 160.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-03-06",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 210.7315,
+          "predicted_p10": 70.691,
+          "predicted_p25": 124.4555,
+          "predicted_p75": 282.6779,
+          "predicted_p90": 322.6221,
+          "abs_error": 366.7315,
+          "signed_error": -366.7315,
+          "baseline_abs_error": 316.0,
+          "within_80_interval": false,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-04-03T12:30:00+00:00",
+          "actual_value": 214.0,
+          "previous_value": -156.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-04-03",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": -68.2474,
+          "predicted_p10": -223.6942,
+          "predicted_p25": -159.4025,
+          "predicted_p75": -5.2071,
+          "predicted_p90": 27.5815,
+          "abs_error": 282.2474,
+          "signed_error": 282.2474,
+          "baseline_abs_error": 370.0,
+          "within_80_interval": false,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-05-01T12:30:00+00:00",
+          "actual_value": 148.0,
+          "previous_value": 214.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-05-01",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 239.1654,
+          "predicted_p10": 85.6027,
+          "predicted_p25": 159.9614,
+          "predicted_p75": 318.4396,
+          "predicted_p90": 368.7591,
+          "abs_error": 91.1654,
+          "signed_error": -91.1654,
+          "baseline_abs_error": 66.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-06-05T12:30:00+00:00",
+          "actual_value": 63.0,
+          "previous_value": 148.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-06-05",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 166.6519,
+          "predicted_p10": 2.4227,
+          "predicted_p25": 101.4512,
+          "predicted_p75": 255.2711,
+          "predicted_p90": 296.6859,
+          "abs_error": 103.6519,
+          "signed_error": -103.6519,
+          "baseline_abs_error": 85.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-07-03T12:30:00+00:00",
+          "actual_value": 31.0,
+          "previous_value": 63.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-07-03",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 138.5124,
+          "predicted_p10": -45.2798,
+          "predicted_p25": 14.1009,
+          "predicted_p75": 213.423,
+          "predicted_p90": 254.32,
+          "abs_error": 107.5124,
+          "signed_error": -107.5124,
+          "baseline_abs_error": 32.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-08-07T12:30:00+00:00",
+          "actual_value": -10.0,
+          "previous_value": 31.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-08-07",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 84.1383,
+          "predicted_p10": -34.8907,
+          "predicted_p25": -6.2038,
+          "predicted_p75": 145.0401,
+          "predicted_p90": 181.8324,
+          "abs_error": 94.1383,
+          "signed_error": -94.1383,
+          "baseline_abs_error": 41.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-09-04T12:30:00+00:00",
+          "actual_value": 186.0,
+          "previous_value": -10.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-09-04",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 53.6747,
+          "predicted_p10": -93.5016,
+          "predicted_p25": -19.6812,
+          "predicted_p75": 114.4833,
+          "predicted_p90": 166.9426,
+          "abs_error": 132.3253,
+          "signed_error": 132.3253,
+          "baseline_abs_error": 196.0,
+          "within_80_interval": false,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-10-02T12:30:00+00:00",
+          "actual_value": 3.0,
+          "previous_value": 186.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-10-02",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 204.6328,
+          "predicted_p10": 51.1214,
+          "predicted_p25": 152.032,
+          "predicted_p75": 277.763,
+          "predicted_p90": 355.5654,
+          "abs_error": 201.6328,
+          "signed_error": -201.6328,
+          "baseline_abs_error": 183.0,
+          "within_80_interval": false,
+          "direction_hit": false
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-11-06T13:30:00+00:00",
+          "actual_value": 144.0,
+          "previous_value": 3.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-11-06",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 55.8739,
+          "predicted_p10": -83.3078,
+          "predicted_p25": -32.1659,
+          "predicted_p75": 130.6581,
+          "predicted_p90": 146.1538,
+          "abs_error": 88.1261,
+          "signed_error": 88.1261,
+          "baseline_abs_error": 141.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "nfp",
+          "release_timestamp_utc": "2026-12-04T13:30:00+00:00",
+          "actual_value": -6.0,
+          "previous_value": 144.0,
+          "source": "oos_walk_forward",
+          "release_date": "2026-12-04",
+          "model_name": "PyTorch_LSTM",
+          "unit": "K jobs",
+          "predicted_p50": 200.8488,
+          "predicted_p10": 74.8461,
+          "predicted_p25": 117.0551,
+          "predicted_p75": 264.25,
+          "predicted_p90": 301.1021,
+          "abs_error": 206.8488,
+          "signed_error": -206.8488,
+          "baseline_abs_error": 150.0,
+          "within_80_interval": false,
+          "direction_hit": false
+        }
+      ]
+    },
+    "cpi": {
+      "model_engine": "pytorch_deep_learning",
+      "selected_model": "PyTorch_LSTM",
+      "selected_backbone": "lstm",
+      "n_oos": 104,
+      "mae_model": 0.1916,
+      "mae_baseline": 0.2033,
+      "rmse_model": 0.2703,
+      "rmse_baseline": 0.2883,
+      "mae_skill_pct": 5.76,
+      "direction_hit_rate_pct": 60.6,
+      "direction_pvalue": 0.03896,
+      "interval_80_coverage_pct": 78.8,
+      "brier_score": null,
+      "baseline_brier_score": null,
+      "beats_baseline": true,
+      "edge_status": "strong",
+      "candidates": {
+        "PyTorch_LSTM": {
+          "mae": 0.1916,
+          "rmse": 0.2703,
+          "mae_skill_pct": 5.76,
+          "pinball_loss": 0.0728,
+          "direction_hit_rate_pct": 60.6,
+          "direction_pvalue": 0.03896,
+          "interval_80_coverage_pct": 78.8
+        },
+        "PyTorch_GRU": {
+          "mae": 0.1963,
+          "rmse": 0.2758,
+          "mae_skill_pct": 3.44,
+          "pinball_loss": 0.0733,
+          "direction_hit_rate_pct": 56.7,
+          "direction_pvalue": 0.20217,
+          "interval_80_coverage_pct": 80.8
+        },
+        "PyTorch_TemporalTransformer": {
+          "mae": 0.2087,
+          "rmse": 0.2857,
+          "mae_skill_pct": -2.64,
+          "pinball_loss": 0.0754,
+          "direction_hit_rate_pct": 51.9,
+          "direction_pvalue": 0.76879,
+          "interval_80_coverage_pct": 73.1
+        }
+      },
+      "training_history": {
+        "best_epoch": 55,
+        "best_val_loss": 0.20199,
+        "epochs": [
+          {
+            "epoch": 1,
+            "train_loss": 0.4434,
+            "val_loss": 0.39827
+          },
+          {
+            "epoch": 2,
+            "train_loss": 0.36533,
+            "val_loss": 0.33017
+          },
+          {
+            "epoch": 3,
+            "train_loss": 0.30797,
+            "val_loss": 0.28945
+          },
+          {
+            "epoch": 4,
+            "train_loss": 0.27637,
+            "val_loss": 0.26593
+          },
+          {
+            "epoch": 5,
+            "train_loss": 0.2561,
+            "val_loss": 0.25063
+          },
+          {
+            "epoch": 6,
+            "train_loss": 0.24466,
+            "val_loss": 0.24116
+          },
+          {
+            "epoch": 7,
+            "train_loss": 0.23598,
+            "val_loss": 0.23557
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.23144,
+            "val_loss": 0.23238
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.22687,
+            "val_loss": 0.23067
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.2179,
+            "val_loss": 0.22942
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.22067,
+            "val_loss": 0.22856
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.21327,
+            "val_loss": 0.22776
+          },
+          {
+            "epoch": 13,
+            "train_loss": 0.21374,
+            "val_loss": 0.22697
+          },
+          {
+            "epoch": 14,
+            "train_loss": 0.20929,
+            "val_loss": 0.22605
+          },
+          {
+            "epoch": 15,
+            "train_loss": 0.20784,
+            "val_loss": 0.22501
+          },
+          {
+            "epoch": 16,
+            "train_loss": 0.20818,
+            "val_loss": 0.22388
+          },
+          {
+            "epoch": 17,
+            "train_loss": 0.20387,
+            "val_loss": 0.22268
+          },
+          {
+            "epoch": 18,
+            "train_loss": 0.20336,
+            "val_loss": 0.2214
+          },
+          {
+            "epoch": 19,
+            "train_loss": 0.20199,
+            "val_loss": 0.22006
+          },
+          {
+            "epoch": 20,
+            "train_loss": 0.20169,
+            "val_loss": 0.2187
+          },
+          {
+            "epoch": 21,
+            "train_loss": 0.1972,
+            "val_loss": 0.21736
+          },
+          {
+            "epoch": 22,
+            "train_loss": 0.19667,
+            "val_loss": 0.21609
+          },
+          {
+            "epoch": 23,
+            "train_loss": 0.19609,
+            "val_loss": 0.21481
+          },
+          {
+            "epoch": 24,
+            "train_loss": 0.19522,
+            "val_loss": 0.21377
+          },
+          {
+            "epoch": 25,
+            "train_loss": 0.19232,
+            "val_loss": 0.21292
+          },
+          {
+            "epoch": 26,
+            "train_loss": 0.19049,
+            "val_loss": 0.21219
+          },
+          {
+            "epoch": 27,
+            "train_loss": 0.19362,
+            "val_loss": 0.21153
+          },
+          {
+            "epoch": 28,
+            "train_loss": 0.19032,
+            "val_loss": 0.21104
+          },
+          {
+            "epoch": 29,
+            "train_loss": 0.18854,
+            "val_loss": 0.21057
+          },
+          {
+            "epoch": 30,
+            "train_loss": 0.18848,
+            "val_loss": 0.21012
+          },
+          {
+            "epoch": 31,
+            "train_loss": 0.18274,
+            "val_loss": 0.20968
+          },
+          {
+            "epoch": 32,
+            "train_loss": 0.18269,
+            "val_loss": 0.209
+          },
+          {
+            "epoch": 33,
+            "train_loss": 0.18119,
+            "val_loss": 0.20821
+          },
+          {
+            "epoch": 34,
+            "train_loss": 0.18143,
+            "val_loss": 0.20734
+          },
+          {
+            "epoch": 35,
+            "train_loss": 0.18223,
+            "val_loss": 0.20642
+          },
+          {
+            "epoch": 36,
+            "train_loss": 0.18425,
+            "val_loss": 0.20564
+          },
+          {
+            "epoch": 37,
+            "train_loss": 0.1811,
+            "val_loss": 0.20498
+          },
+          {
+            "epoch": 38,
+            "train_loss": 0.18214,
+            "val_loss": 0.20444
+          },
+          {
+            "epoch": 39,
+            "train_loss": 0.1766,
+            "val_loss": 0.20395
+          },
+          {
+            "epoch": 40,
+            "train_loss": 0.1769,
+            "val_loss": 0.2036
+          },
+          {
+            "epoch": 41,
+            "train_loss": 0.17946,
+            "val_loss": 0.20328
+          },
+          {
+            "epoch": 42,
+            "train_loss": 0.17886,
+            "val_loss": 0.20302
+          },
+          {
+            "epoch": 43,
+            "train_loss": 0.17896,
+            "val_loss": 0.20282
+          },
+          {
+            "epoch": 44,
+            "train_loss": 0.1803,
+            "val_loss": 0.20268
+          },
+          {
+            "epoch": 45,
+            "train_loss": 0.17466,
+            "val_loss": 0.20256
+          },
+          {
+            "epoch": 46,
+            "train_loss": 0.1803,
+            "val_loss": 0.20243
+          },
+          {
+            "epoch": 47,
+            "train_loss": 0.17919,
+            "val_loss": 0.20231
+          },
+          {
+            "epoch": 48,
+            "train_loss": 0.17908,
+            "val_loss": 0.20222
+          },
+          {
+            "epoch": 49,
+            "train_loss": 0.17778,
+            "val_loss": 0.20214
+          },
+          {
+            "epoch": 50,
+            "train_loss": 0.1753,
+            "val_loss": 0.20209
+          },
+          {
+            "epoch": 51,
+            "train_loss": 0.17554,
+            "val_loss": 0.20205
+          },
+          {
+            "epoch": 52,
+            "train_loss": 0.17736,
+            "val_loss": 0.20202
+          },
+          {
+            "epoch": 53,
+            "train_loss": 0.17393,
+            "val_loss": 0.202
+          },
+          {
+            "epoch": 54,
+            "train_loss": 0.17287,
+            "val_loss": 0.20199
+          },
+          {
+            "epoch": 55,
+            "train_loss": 0.17417,
+            "val_loss": 0.20199
+          }
+        ]
+      },
+      "fold_history": [
+        {
+          "fold": 1,
+          "train_n": 82,
+          "val_n": 14,
+          "test_n": 26,
+          "train_span": "2010-02-12..2016-11-15",
+          "test_span": "2018-02-13..2020-03-13",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.1256,
+          "baseline_metric": 0.1351
+        },
+        {
+          "fold": 2,
+          "train_n": 104,
+          "val_n": 18,
+          "test_n": 26,
+          "train_span": "2010-02-12..2018-09-13",
+          "test_span": "2020-04-13..2022-05-13",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.2434,
+          "baseline_metric": 0.2518
+        },
+        {
+          "fold": 3,
+          "train_n": 126,
+          "val_n": 22,
+          "test_n": 26,
+          "train_span": "2010-02-12..2020-07-13",
+          "test_span": "2022-06-13..2024-07-12",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.2286,
+          "baseline_metric": 0.2374
+        },
+        {
+          "fold": 4,
+          "train_n": 148,
+          "val_n": 26,
+          "test_n": 26,
+          "train_span": "2010-02-12..2022-05-13",
+          "test_span": "2024-08-13..2026-11-13",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.1688,
+          "baseline_metric": 0.1889
+        }
+      ],
+      "oos_history": [
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2024-10-15T12:30:00+00:00",
+          "actual_value": 0.2133,
+          "previous_value": 0.1572,
+          "source": "oos_walk_forward",
+          "release_date": "2024-10-15",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1531,
+          "predicted_p10": -0.1497,
+          "predicted_p25": 0.0503,
+          "predicted_p75": 0.2951,
+          "predicted_p90": 0.5266,
+          "abs_error": 0.0602,
+          "signed_error": 0.0602,
+          "baseline_abs_error": 0.0561,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2024-11-13T13:30:00+00:00",
+          "actual_value": 0.2856,
+          "previous_value": 0.2133,
+          "source": "oos_walk_forward",
+          "release_date": "2024-11-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1998,
+          "predicted_p10": -0.1204,
+          "predicted_p25": 0.0871,
+          "predicted_p75": 0.3701,
+          "predicted_p90": 0.5744,
+          "abs_error": 0.0858,
+          "signed_error": 0.0858,
+          "baseline_abs_error": 0.0723,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2024-12-13T13:30:00+00:00",
+          "actual_value": 0.2842,
+          "previous_value": 0.2856,
+          "source": "oos_walk_forward",
+          "release_date": "2024-12-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2671,
+          "predicted_p10": -0.0432,
+          "predicted_p25": 0.1816,
+          "predicted_p75": 0.4346,
+          "predicted_p90": 0.6524,
+          "abs_error": 0.0171,
+          "signed_error": 0.0171,
+          "baseline_abs_error": 0.0014,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-01-13T13:30:00+00:00",
+          "actual_value": 0.3399,
+          "previous_value": 0.2842,
+          "source": "oos_walk_forward",
+          "release_date": "2025-01-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2897,
+          "predicted_p10": -0.0324,
+          "predicted_p25": 0.1712,
+          "predicted_p75": 0.468,
+          "predicted_p90": 0.6843,
+          "abs_error": 0.0502,
+          "signed_error": 0.0502,
+          "baseline_abs_error": 0.0557,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-02-13T13:30:00+00:00",
+          "actual_value": 0.4273,
+          "previous_value": 0.3399,
+          "source": "oos_walk_forward",
+          "release_date": "2025-02-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.3216,
+          "predicted_p10": 0.0031,
+          "predicted_p25": 0.2156,
+          "predicted_p75": 0.5012,
+          "predicted_p90": 0.6882,
+          "abs_error": 0.1057,
+          "signed_error": 0.1057,
+          "baseline_abs_error": 0.0874,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-03-13T12:30:00+00:00",
+          "actual_value": 0.2251,
+          "previous_value": 0.4273,
+          "source": "oos_walk_forward",
+          "release_date": "2025-03-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.3571,
+          "predicted_p10": 0.0751,
+          "predicted_p25": 0.2672,
+          "predicted_p75": 0.553,
+          "predicted_p90": 0.776,
+          "abs_error": 0.132,
+          "signed_error": -0.132,
+          "baseline_abs_error": 0.2022,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-04-15T12:30:00+00:00",
+          "actual_value": 0.0332,
+          "previous_value": 0.2251,
+          "source": "oos_walk_forward",
+          "release_date": "2025-04-15",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1968,
+          "predicted_p10": -0.1009,
+          "predicted_p25": 0.0993,
+          "predicted_p75": 0.3839,
+          "predicted_p90": 0.6102,
+          "abs_error": 0.1636,
+          "signed_error": -0.1636,
+          "baseline_abs_error": 0.1919,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-05-13T12:30:00+00:00",
+          "actual_value": 0.1617,
+          "previous_value": 0.0332,
+          "source": "oos_walk_forward",
+          "release_date": "2025-05-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.05,
+          "predicted_p10": -0.2941,
+          "predicted_p25": -0.0878,
+          "predicted_p75": 0.2476,
+          "predicted_p90": 0.4176,
+          "abs_error": 0.1117,
+          "signed_error": 0.1117,
+          "baseline_abs_error": 0.1285,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-06-13T12:30:00+00:00",
+          "actual_value": 0.0993,
+          "previous_value": 0.1617,
+          "source": "oos_walk_forward",
+          "release_date": "2025-06-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1414,
+          "predicted_p10": -0.1663,
+          "predicted_p25": 0.0413,
+          "predicted_p75": 0.3116,
+          "predicted_p90": 0.513,
+          "abs_error": 0.0421,
+          "signed_error": -0.0421,
+          "baseline_abs_error": 0.0624,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-07-15T12:30:00+00:00",
+          "actual_value": 0.2542,
+          "previous_value": 0.0993,
+          "source": "oos_walk_forward",
+          "release_date": "2025-07-15",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.0966,
+          "predicted_p10": -0.2254,
+          "predicted_p25": -0.0091,
+          "predicted_p75": 0.2471,
+          "predicted_p90": 0.4339,
+          "abs_error": 0.1576,
+          "signed_error": 0.1576,
+          "baseline_abs_error": 0.1549,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-08-13T12:30:00+00:00",
+          "actual_value": 0.2284,
+          "previous_value": 0.2542,
+          "source": "oos_walk_forward",
+          "release_date": "2025-08-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2213,
+          "predicted_p10": -0.0787,
+          "predicted_p25": 0.1324,
+          "predicted_p75": 0.3688,
+          "predicted_p90": 0.5933,
+          "abs_error": 0.0071,
+          "signed_error": 0.0071,
+          "baseline_abs_error": 0.0258,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-09-12T12:30:00+00:00",
+          "actual_value": 0.3483,
+          "previous_value": 0.2284,
+          "source": "oos_walk_forward",
+          "release_date": "2025-09-12",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1771,
+          "predicted_p10": -0.1236,
+          "predicted_p25": 0.1031,
+          "predicted_p75": 0.3331,
+          "predicted_p90": 0.5508,
+          "abs_error": 0.1712,
+          "signed_error": 0.1712,
+          "baseline_abs_error": 0.1199,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2025-10-13T12:30:00+00:00",
+          "actual_value": 0.2951,
+          "previous_value": 0.3483,
+          "source": "oos_walk_forward",
+          "release_date": "2025-10-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.3053,
+          "predicted_p10": -0.0125,
+          "predicted_p25": 0.2272,
+          "predicted_p75": 0.4737,
+          "predicted_p90": 0.7049,
+          "abs_error": 0.0102,
+          "signed_error": -0.0102,
+          "baseline_abs_error": 0.0532,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-01-13T13:30:00+00:00",
+          "actual_value": 0.2978,
+          "previous_value": 0.2951,
+          "source": "oos_walk_forward",
+          "release_date": "2026-01-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2567,
+          "predicted_p10": -0.0577,
+          "predicted_p25": 0.1936,
+          "predicted_p75": 0.4222,
+          "predicted_p90": 0.6504,
+          "abs_error": 0.0411,
+          "signed_error": 0.0411,
+          "baseline_abs_error": 0.0027,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-02-13T13:30:00+00:00",
+          "actual_value": 0.1708,
+          "previous_value": 0.2978,
+          "source": "oos_walk_forward",
+          "release_date": "2026-02-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2742,
+          "predicted_p10": -0.0329,
+          "predicted_p25": 0.1934,
+          "predicted_p75": 0.4729,
+          "predicted_p90": 0.6896,
+          "abs_error": 0.1034,
+          "signed_error": -0.1034,
+          "baseline_abs_error": 0.127,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-03-13T12:30:00+00:00",
+          "actual_value": 0.267,
+          "previous_value": 0.1708,
+          "source": "oos_walk_forward",
+          "release_date": "2026-03-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1503,
+          "predicted_p10": -0.0948,
+          "predicted_p25": 0.068,
+          "predicted_p75": 0.3004,
+          "predicted_p90": 0.5299,
+          "abs_error": 0.1167,
+          "signed_error": 0.1167,
+          "baseline_abs_error": 0.0962,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-04-13T12:30:00+00:00",
+          "actual_value": 0.8651,
+          "previous_value": 0.267,
+          "source": "oos_walk_forward",
+          "release_date": "2026-04-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2712,
+          "predicted_p10": 0.0115,
+          "predicted_p25": 0.183,
+          "predicted_p75": 0.4288,
+          "predicted_p90": 0.6284,
+          "abs_error": 0.5939,
+          "signed_error": 0.5939,
+          "baseline_abs_error": 0.5981,
+          "within_80_interval": false,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-05-13T12:30:00+00:00",
+          "actual_value": 0.64,
+          "previous_value": 0.8651,
+          "source": "oos_walk_forward",
+          "release_date": "2026-05-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.8012,
+          "predicted_p10": 0.541,
+          "predicted_p25": 0.7184,
+          "predicted_p75": 0.9678,
+          "predicted_p90": 1.1914,
+          "abs_error": 0.1612,
+          "signed_error": -0.1612,
+          "baseline_abs_error": 0.2251,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-06-12T12:30:00+00:00",
+          "actual_value": 0.4729,
+          "previous_value": 0.64,
+          "source": "oos_walk_forward",
+          "release_date": "2026-06-12",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.5518,
+          "predicted_p10": 0.2975,
+          "predicted_p25": 0.4883,
+          "predicted_p75": 0.8016,
+          "predicted_p90": 0.9491,
+          "abs_error": 0.0789,
+          "signed_error": -0.0789,
+          "baseline_abs_error": 0.1671,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-07-13T12:30:00+00:00",
+          "actual_value": -0.4225,
+          "previous_value": 0.4729,
+          "source": "oos_walk_forward",
+          "release_date": "2026-07-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.3545,
+          "predicted_p10": 0.0816,
+          "predicted_p25": 0.2906,
+          "predicted_p75": 0.5964,
+          "predicted_p90": 0.7655,
+          "abs_error": 0.777,
+          "signed_error": -0.777,
+          "baseline_abs_error": 0.8954,
+          "within_80_interval": false,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-08-13T12:30:00+00:00",
+          "actual_value": 0.0737,
+          "previous_value": -0.4225,
+          "source": "oos_walk_forward",
+          "release_date": "2026-08-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": -0.3917,
+          "predicted_p10": -0.761,
+          "predicted_p25": -0.5169,
+          "predicted_p75": -0.2144,
+          "predicted_p90": -0.0614,
+          "abs_error": 0.4654,
+          "signed_error": 0.4654,
+          "baseline_abs_error": 0.4962,
+          "within_80_interval": false,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-09-15T12:30:00+00:00",
+          "actual_value": 0.396,
+          "previous_value": 0.0737,
+          "source": "oos_walk_forward",
+          "release_date": "2026-09-15",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1849,
+          "predicted_p10": -0.1534,
+          "predicted_p25": -0.0156,
+          "predicted_p75": 0.3125,
+          "predicted_p90": 0.4468,
+          "abs_error": 0.2111,
+          "signed_error": 0.2111,
+          "baseline_abs_error": 0.3223,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-10-13T12:30:00+00:00",
+          "actual_value": 0.6485,
+          "previous_value": 0.396,
+          "source": "oos_walk_forward",
+          "release_date": "2026-10-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.3847,
+          "predicted_p10": 0.0523,
+          "predicted_p25": 0.2676,
+          "predicted_p75": 0.5308,
+          "predicted_p90": 0.7358,
+          "abs_error": 0.2638,
+          "signed_error": 0.2638,
+          "baseline_abs_error": 0.2525,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "cpi",
+          "release_timestamp_utc": "2026-11-13T13:30:00+00:00",
+          "actual_value": 0.3503,
+          "previous_value": 0.6485,
+          "source": "oos_walk_forward",
+          "release_date": "2026-11-13",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.6227,
+          "predicted_p10": 0.2968,
+          "predicted_p25": 0.4995,
+          "predicted_p75": 0.7624,
+          "predicted_p90": 0.9293,
+          "abs_error": 0.2724,
+          "signed_error": -0.2724,
+          "baseline_abs_error": 0.2982,
+          "within_80_interval": true,
+          "direction_hit": true
+        }
+      ]
+    },
+    "pce": {
+      "model_engine": "pytorch_deep_learning",
+      "selected_model": "PyTorch_LSTM",
+      "selected_backbone": "lstm",
+      "n_oos": 106,
+      "mae_model": 0.0803,
+      "mae_baseline": 0.0902,
+      "rmse_model": 0.1077,
+      "rmse_baseline": 0.1202,
+      "mae_skill_pct": 10.91,
+      "direction_hit_rate_pct": 61.3,
+      "direction_pvalue": 0.02502,
+      "interval_80_coverage_pct": 82.1,
+      "brier_score": null,
+      "baseline_brier_score": null,
+      "beats_baseline": true,
+      "edge_status": "strong",
+      "candidates": {
+        "PyTorch_LSTM": {
+          "mae": 0.0803,
+          "rmse": 0.1077,
+          "mae_skill_pct": 10.91,
+          "pinball_loss": 0.0311,
+          "direction_hit_rate_pct": 61.3,
+          "direction_pvalue": 0.02502,
+          "interval_80_coverage_pct": 82.1
+        },
+        "PyTorch_GRU": {
+          "mae": 0.0829,
+          "rmse": 0.1111,
+          "mae_skill_pct": 8.05,
+          "pinball_loss": 0.0321,
+          "direction_hit_rate_pct": 64.2,
+          "direction_pvalue": 0.00462,
+          "interval_80_coverage_pct": 79.2
+        },
+        "PyTorch_TemporalTransformer": {
+          "mae": 0.0847,
+          "rmse": 0.1117,
+          "mae_skill_pct": 6.09,
+          "pinball_loss": 0.0325,
+          "direction_hit_rate_pct": 64.2,
+          "direction_pvalue": 0.00462,
+          "interval_80_coverage_pct": 80.2
+        }
+      },
+      "training_history": {
+        "best_epoch": 40,
+        "best_val_loss": 0.17702,
+        "epochs": [
+          {
+            "epoch": 1,
+            "train_loss": 0.41384,
+            "val_loss": 0.30901
+          },
+          {
+            "epoch": 2,
+            "train_loss": 0.3331,
+            "val_loss": 0.2556
+          },
+          {
+            "epoch": 3,
+            "train_loss": 0.29077,
+            "val_loss": 0.23116
+          },
+          {
+            "epoch": 4,
+            "train_loss": 0.2645,
+            "val_loss": 0.21956
+          },
+          {
+            "epoch": 5,
+            "train_loss": 0.25498,
+            "val_loss": 0.2133
+          },
+          {
+            "epoch": 6,
+            "train_loss": 0.23663,
+            "val_loss": 0.20847
+          },
+          {
+            "epoch": 7,
+            "train_loss": 0.23174,
+            "val_loss": 0.20432
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.22763,
+            "val_loss": 0.20114
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.216,
+            "val_loss": 0.19858
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.21184,
+            "val_loss": 0.19656
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.20811,
+            "val_loss": 0.19497
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.20242,
+            "val_loss": 0.19345
+          },
+          {
+            "epoch": 13,
+            "train_loss": 0.20211,
+            "val_loss": 0.19231
+          },
+          {
+            "epoch": 14,
+            "train_loss": 0.19824,
+            "val_loss": 0.19142
+          },
+          {
+            "epoch": 15,
+            "train_loss": 0.195,
+            "val_loss": 0.1904
+          },
+          {
+            "epoch": 16,
+            "train_loss": 0.19315,
+            "val_loss": 0.18898
+          },
+          {
+            "epoch": 17,
+            "train_loss": 0.1917,
+            "val_loss": 0.18729
+          },
+          {
+            "epoch": 18,
+            "train_loss": 0.19002,
+            "val_loss": 0.18569
+          },
+          {
+            "epoch": 19,
+            "train_loss": 0.18631,
+            "val_loss": 0.18447
+          },
+          {
+            "epoch": 20,
+            "train_loss": 0.18204,
+            "val_loss": 0.18391
+          },
+          {
+            "epoch": 21,
+            "train_loss": 0.17511,
+            "val_loss": 0.18383
+          },
+          {
+            "epoch": 22,
+            "train_loss": 0.17414,
+            "val_loss": 0.1845
+          },
+          {
+            "epoch": 23,
+            "train_loss": 0.17558,
+            "val_loss": 0.18535
+          },
+          {
+            "epoch": 24,
+            "train_loss": 0.17122,
+            "val_loss": 0.1857
+          },
+          {
+            "epoch": 25,
+            "train_loss": 0.16977,
+            "val_loss": 0.18475
+          },
+          {
+            "epoch": 26,
+            "train_loss": 0.17067,
+            "val_loss": 0.18328
+          },
+          {
+            "epoch": 27,
+            "train_loss": 0.16055,
+            "val_loss": 0.18178
+          },
+          {
+            "epoch": 28,
+            "train_loss": 0.15993,
+            "val_loss": 0.18031
+          },
+          {
+            "epoch": 29,
+            "train_loss": 0.16228,
+            "val_loss": 0.17968
+          },
+          {
+            "epoch": 30,
+            "train_loss": 0.15632,
+            "val_loss": 0.17946
+          },
+          {
+            "epoch": 31,
+            "train_loss": 0.15385,
+            "val_loss": 0.17915
+          },
+          {
+            "epoch": 32,
+            "train_loss": 0.15291,
+            "val_loss": 0.17883
+          },
+          {
+            "epoch": 33,
+            "train_loss": 0.15356,
+            "val_loss": 0.17904
+          },
+          {
+            "epoch": 34,
+            "train_loss": 0.15265,
+            "val_loss": 0.17965
+          },
+          {
+            "epoch": 35,
+            "train_loss": 0.14937,
+            "val_loss": 0.18015
+          },
+          {
+            "epoch": 36,
+            "train_loss": 0.14775,
+            "val_loss": 0.18072
+          },
+          {
+            "epoch": 37,
+            "train_loss": 0.14857,
+            "val_loss": 0.18126
+          },
+          {
+            "epoch": 38,
+            "train_loss": 0.15116,
+            "val_loss": 0.18166
+          },
+          {
+            "epoch": 39,
+            "train_loss": 0.14788,
+            "val_loss": 0.18166
+          },
+          {
+            "epoch": 40,
+            "train_loss": 0.14574,
+            "val_loss": 0.18139
+          },
+          {
+            "epoch": 41,
+            "train_loss": 0.14678,
+            "val_loss": 0.18081
+          },
+          {
+            "epoch": 42,
+            "train_loss": 0.1446,
+            "val_loss": 0.18022
+          },
+          {
+            "epoch": 43,
+            "train_loss": 0.14467,
+            "val_loss": 0.17948
+          },
+          {
+            "epoch": 44,
+            "train_loss": 0.1479,
+            "val_loss": 0.17868
+          },
+          {
+            "epoch": 45,
+            "train_loss": 0.14168,
+            "val_loss": 0.17811
+          },
+          {
+            "epoch": 46,
+            "train_loss": 0.14414,
+            "val_loss": 0.17769
+          },
+          {
+            "epoch": 47,
+            "train_loss": 0.14528,
+            "val_loss": 0.17735
+          },
+          {
+            "epoch": 48,
+            "train_loss": 0.14481,
+            "val_loss": 0.17713
+          },
+          {
+            "epoch": 49,
+            "train_loss": 0.13993,
+            "val_loss": 0.17705
+          },
+          {
+            "epoch": 50,
+            "train_loss": 0.1429,
+            "val_loss": 0.17702
+          },
+          {
+            "epoch": 51,
+            "train_loss": 0.13939,
+            "val_loss": 0.17705
+          },
+          {
+            "epoch": 52,
+            "train_loss": 0.14716,
+            "val_loss": 0.17708
+          },
+          {
+            "epoch": 53,
+            "train_loss": 0.13983,
+            "val_loss": 0.17711
+          },
+          {
+            "epoch": 54,
+            "train_loss": 0.14071,
+            "val_loss": 0.17712
+          },
+          {
+            "epoch": 55,
+            "train_loss": 0.14226,
+            "val_loss": 0.17712
+          }
+        ]
+      },
+      "fold_history": [
+        {
+          "fold": 1,
+          "train_n": 82,
+          "val_n": 14,
+          "test_n": 26,
+          "train_span": "2010-02-26..2016-11-28",
+          "test_span": "2018-02-28..2020-03-27",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.0623,
+          "baseline_metric": 0.0669
+        },
+        {
+          "fold": 2,
+          "train_n": 104,
+          "val_n": 18,
+          "test_n": 27,
+          "train_span": "2010-02-26..2018-09-28",
+          "test_span": "2020-04-28..2022-06-28",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.101,
+          "baseline_metric": 0.1151
+        },
+        {
+          "fold": 3,
+          "train_n": 127,
+          "val_n": 22,
+          "test_n": 26,
+          "train_span": "2010-02-26..2020-08-28",
+          "test_span": "2022-07-28..2024-08-28",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.0861,
+          "baseline_metric": 0.1051
+        },
+        {
+          "fold": 4,
+          "train_n": 149,
+          "val_n": 26,
+          "test_n": 27,
+          "train_span": "2010-02-26..2022-06-28",
+          "test_span": "2024-09-27..2026-11-27",
+          "oos_metric_name": "MAE",
+          "oos_metric": 0.0715,
+          "baseline_metric": 0.0733
+        }
+      ],
+      "oos_history": [
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2024-12-27T13:30:00+00:00",
+          "actual_value": 0.1397,
+          "previous_value": 0.2867,
+          "source": "oos_walk_forward",
+          "release_date": "2024-12-27",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2281,
+          "predicted_p10": 0.1011,
+          "predicted_p25": 0.1553,
+          "predicted_p75": 0.2936,
+          "predicted_p90": 0.4619,
+          "abs_error": 0.0884,
+          "signed_error": -0.0884,
+          "baseline_abs_error": 0.147,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-01-28T13:30:00+00:00",
+          "actual_value": 0.1686,
+          "previous_value": 0.1397,
+          "source": "oos_walk_forward",
+          "release_date": "2025-01-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1298,
+          "predicted_p10": -0.0296,
+          "predicted_p25": 0.0556,
+          "predicted_p75": 0.2049,
+          "predicted_p90": 0.3323,
+          "abs_error": 0.0388,
+          "signed_error": 0.0388,
+          "baseline_abs_error": 0.0289,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-02-28T13:30:00+00:00",
+          "actual_value": 0.3309,
+          "previous_value": 0.1686,
+          "source": "oos_walk_forward",
+          "release_date": "2025-02-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1621,
+          "predicted_p10": 0.0004,
+          "predicted_p25": 0.0863,
+          "predicted_p75": 0.2386,
+          "predicted_p90": 0.3624,
+          "abs_error": 0.1688,
+          "signed_error": 0.1688,
+          "baseline_abs_error": 0.1623,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-03-28T12:30:00+00:00",
+          "actual_value": 0.3154,
+          "previous_value": 0.3309,
+          "source": "oos_walk_forward",
+          "release_date": "2025-03-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2619,
+          "predicted_p10": 0.136,
+          "predicted_p25": 0.2006,
+          "predicted_p75": 0.3273,
+          "predicted_p90": 0.4966,
+          "abs_error": 0.0535,
+          "signed_error": 0.0535,
+          "baseline_abs_error": 0.0155,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-04-28T12:30:00+00:00",
+          "actual_value": 0.1136,
+          "previous_value": 0.3154,
+          "source": "oos_walk_forward",
+          "release_date": "2025-04-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2531,
+          "predicted_p10": 0.1046,
+          "predicted_p25": 0.1905,
+          "predicted_p75": 0.2839,
+          "predicted_p90": 0.453,
+          "abs_error": 0.1395,
+          "signed_error": -0.1395,
+          "baseline_abs_error": 0.2018,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-05-28T12:30:00+00:00",
+          "actual_value": 0.3037,
+          "previous_value": 0.1136,
+          "source": "oos_walk_forward",
+          "release_date": "2025-05-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.0882,
+          "predicted_p10": -0.0414,
+          "predicted_p25": 0.0436,
+          "predicted_p75": 0.1526,
+          "predicted_p90": 0.288,
+          "abs_error": 0.2155,
+          "signed_error": 0.2155,
+          "baseline_abs_error": 0.1901,
+          "within_80_interval": false,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-06-27T12:30:00+00:00",
+          "actual_value": 0.2342,
+          "previous_value": 0.3037,
+          "source": "oos_walk_forward",
+          "release_date": "2025-06-27",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.235,
+          "predicted_p10": 0.0885,
+          "predicted_p25": 0.1662,
+          "predicted_p75": 0.2911,
+          "predicted_p90": 0.4586,
+          "abs_error": 0.0008,
+          "signed_error": -0.0008,
+          "baseline_abs_error": 0.0695,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-07-28T12:30:00+00:00",
+          "actual_value": 0.2504,
+          "previous_value": 0.2342,
+          "source": "oos_walk_forward",
+          "release_date": "2025-07-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1883,
+          "predicted_p10": 0.0418,
+          "predicted_p25": 0.1232,
+          "predicted_p75": 0.2316,
+          "predicted_p90": 0.3842,
+          "abs_error": 0.0621,
+          "signed_error": 0.0621,
+          "baseline_abs_error": 0.0162,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-08-28T12:30:00+00:00",
+          "actual_value": 0.1823,
+          "previous_value": 0.2504,
+          "source": "oos_walk_forward",
+          "release_date": "2025-08-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.211,
+          "predicted_p10": 0.0767,
+          "predicted_p25": 0.1543,
+          "predicted_p75": 0.2802,
+          "predicted_p90": 0.4151,
+          "abs_error": 0.0287,
+          "signed_error": -0.0287,
+          "baseline_abs_error": 0.0681,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-09-26T12:30:00+00:00",
+          "actual_value": 0.224,
+          "previous_value": 0.1823,
+          "source": "oos_walk_forward",
+          "release_date": "2025-09-26",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1469,
+          "predicted_p10": 0.0143,
+          "predicted_p25": 0.0952,
+          "predicted_p75": 0.2142,
+          "predicted_p90": 0.3635,
+          "abs_error": 0.0771,
+          "signed_error": 0.0771,
+          "baseline_abs_error": 0.0417,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-10-28T12:30:00+00:00",
+          "actual_value": 0.2321,
+          "previous_value": 0.224,
+          "source": "oos_walk_forward",
+          "release_date": "2025-10-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.196,
+          "predicted_p10": 0.0469,
+          "predicted_p25": 0.1365,
+          "predicted_p75": 0.2322,
+          "predicted_p90": 0.3676,
+          "abs_error": 0.0361,
+          "signed_error": 0.0361,
+          "baseline_abs_error": 0.0081,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-11-28T13:30:00+00:00",
+          "actual_value": 0.1772,
+          "previous_value": 0.2321,
+          "source": "oos_walk_forward",
+          "release_date": "2025-11-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1841,
+          "predicted_p10": 0.0461,
+          "predicted_p25": 0.1232,
+          "predicted_p75": 0.2624,
+          "predicted_p90": 0.4117,
+          "abs_error": 0.0069,
+          "signed_error": -0.0069,
+          "baseline_abs_error": 0.0549,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2025-12-26T13:30:00+00:00",
+          "actual_value": 0.1557,
+          "previous_value": 0.1772,
+          "source": "oos_walk_forward",
+          "release_date": "2025-12-26",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1524,
+          "predicted_p10": -0.0017,
+          "predicted_p25": 0.0859,
+          "predicted_p75": 0.2294,
+          "predicted_p90": 0.3644,
+          "abs_error": 0.0033,
+          "signed_error": 0.0033,
+          "baseline_abs_error": 0.0215,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-01-28T13:30:00+00:00",
+          "actual_value": 0.3156,
+          "previous_value": 0.1557,
+          "source": "oos_walk_forward",
+          "release_date": "2026-01-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1277,
+          "predicted_p10": -0.0045,
+          "predicted_p25": 0.0634,
+          "predicted_p75": 0.1957,
+          "predicted_p90": 0.3505,
+          "abs_error": 0.1879,
+          "signed_error": 0.1879,
+          "baseline_abs_error": 0.1599,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-02-27T13:30:00+00:00",
+          "actual_value": 0.3953,
+          "previous_value": 0.3156,
+          "source": "oos_walk_forward",
+          "release_date": "2026-02-27",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.256,
+          "predicted_p10": 0.1299,
+          "predicted_p25": 0.1847,
+          "predicted_p75": 0.3101,
+          "predicted_p90": 0.4907,
+          "abs_error": 0.1393,
+          "signed_error": 0.1393,
+          "baseline_abs_error": 0.0797,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-03-27T12:30:00+00:00",
+          "actual_value": 0.336,
+          "previous_value": 0.3953,
+          "source": "oos_walk_forward",
+          "release_date": "2026-03-27",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.3433,
+          "predicted_p10": 0.1997,
+          "predicted_p25": 0.2705,
+          "predicted_p75": 0.3655,
+          "predicted_p90": 0.523,
+          "abs_error": 0.0073,
+          "signed_error": -0.0073,
+          "baseline_abs_error": 0.0593,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-04-28T12:30:00+00:00",
+          "actual_value": 0.2556,
+          "previous_value": 0.336,
+          "source": "oos_walk_forward",
+          "release_date": "2026-04-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2799,
+          "predicted_p10": 0.1574,
+          "predicted_p25": 0.2313,
+          "predicted_p75": 0.3519,
+          "predicted_p90": 0.48,
+          "abs_error": 0.0243,
+          "signed_error": -0.0243,
+          "baseline_abs_error": 0.0804,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-05-28T12:30:00+00:00",
+          "actual_value": 0.2829,
+          "previous_value": 0.2556,
+          "source": "oos_walk_forward",
+          "release_date": "2026-05-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2342,
+          "predicted_p10": 0.1054,
+          "predicted_p25": 0.1763,
+          "predicted_p75": 0.2992,
+          "predicted_p90": 0.4167,
+          "abs_error": 0.0487,
+          "signed_error": 0.0487,
+          "baseline_abs_error": 0.0273,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-06-26T12:30:00+00:00",
+          "actual_value": 0.3099,
+          "previous_value": 0.2829,
+          "source": "oos_walk_forward",
+          "release_date": "2026-06-26",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2453,
+          "predicted_p10": 0.1271,
+          "predicted_p25": 0.185,
+          "predicted_p75": 0.2941,
+          "predicted_p90": 0.4379,
+          "abs_error": 0.0646,
+          "signed_error": 0.0646,
+          "baseline_abs_error": 0.027,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-07-28T12:30:00+00:00",
+          "actual_value": 0.1333,
+          "previous_value": 0.3099,
+          "source": "oos_walk_forward",
+          "release_date": "2026-07-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2486,
+          "predicted_p10": 0.0917,
+          "predicted_p25": 0.1715,
+          "predicted_p75": 0.2793,
+          "predicted_p90": 0.4273,
+          "abs_error": 0.1153,
+          "signed_error": -0.1153,
+          "baseline_abs_error": 0.1766,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-08-28T12:30:00+00:00",
+          "actual_value": 0.1377,
+          "previous_value": 0.1333,
+          "source": "oos_walk_forward",
+          "release_date": "2026-08-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.123,
+          "predicted_p10": -0.0348,
+          "predicted_p25": 0.0603,
+          "predicted_p75": 0.172,
+          "predicted_p90": 0.2962,
+          "abs_error": 0.0147,
+          "signed_error": 0.0147,
+          "baseline_abs_error": 0.0044,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-09-28T12:30:00+00:00",
+          "actual_value": 0.2743,
+          "previous_value": 0.1377,
+          "source": "oos_walk_forward",
+          "release_date": "2026-09-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.1345,
+          "predicted_p10": -0.0178,
+          "predicted_p25": 0.0602,
+          "predicted_p75": 0.1897,
+          "predicted_p90": 0.3207,
+          "abs_error": 0.1398,
+          "signed_error": 0.1398,
+          "baseline_abs_error": 0.1366,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-10-28T12:30:00+00:00",
+          "actual_value": 0.3249,
+          "previous_value": 0.2743,
+          "source": "oos_walk_forward",
+          "release_date": "2026-10-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2822,
+          "predicted_p10": 0.1186,
+          "predicted_p25": 0.2095,
+          "predicted_p75": 0.3317,
+          "predicted_p90": 0.4419,
+          "abs_error": 0.0427,
+          "signed_error": 0.0427,
+          "baseline_abs_error": 0.0506,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "pce",
+          "release_timestamp_utc": "2026-11-27T13:30:00+00:00",
+          "actual_value": 0.2925,
+          "previous_value": 0.3249,
+          "source": "oos_walk_forward",
+          "release_date": "2026-11-27",
+          "model_name": "PyTorch_LSTM",
+          "unit": "% m/m",
+          "predicted_p50": 0.2895,
+          "predicted_p10": 0.1781,
+          "predicted_p25": 0.2455,
+          "predicted_p75": 0.3493,
+          "predicted_p90": 0.4836,
+          "abs_error": 0.003,
+          "signed_error": 0.003,
+          "baseline_abs_error": 0.0324,
+          "within_80_interval": true,
+          "direction_hit": true
+        }
+      ]
+    },
+    "fomc": {
+      "model_engine": "pytorch_deep_learning",
+      "selected_model": "PyTorch_LSTM",
+      "selected_backbone": "lstm",
+      "n_oos": 75,
+      "mae_model": null,
+      "mae_baseline": null,
+      "rmse_model": null,
+      "rmse_baseline": null,
+      "mae_skill_pct": 35.44,
+      "direction_hit_rate_pct": 69.3,
+      "direction_pvalue": 0.54445,
+      "interval_80_coverage_pct": null,
+      "brier_score": 0.4476,
+      "baseline_brier_score": 0.6933,
+      "baseline_accuracy_pct": 65.3,
+      "beats_baseline": true,
+      "edge_status": "strong",
+      "candidates": {
+        "PyTorch_LSTM": {
+          "brier_score": 0.4476,
+          "accuracy_pct": 69.3
+        },
+        "PyTorch_GRU": {
+          "brier_score": 0.4677,
+          "accuracy_pct": 66.7
+        },
+        "PyTorch_TemporalTransformer": {
+          "brier_score": 0.5351,
+          "accuracy_pct": 62.7
+        }
+      },
+      "training_history": {
+        "best_epoch": 28,
+        "best_val_loss": 0.83096,
+        "epochs": [
+          {
+            "epoch": 1,
+            "train_loss": 1.14596,
+            "val_loss": 1.00425
+          },
+          {
+            "epoch": 2,
+            "train_loss": 0.91085,
+            "val_loss": 0.96393
+          },
+          {
+            "epoch": 3,
+            "train_loss": 0.7693,
+            "val_loss": 0.95274
+          },
+          {
+            "epoch": 4,
+            "train_loss": 0.68933,
+            "val_loss": 0.9519
+          },
+          {
+            "epoch": 5,
+            "train_loss": 0.62499,
+            "val_loss": 0.95562
+          },
+          {
+            "epoch": 6,
+            "train_loss": 0.59127,
+            "val_loss": 0.95801
+          },
+          {
+            "epoch": 7,
+            "train_loss": 0.5386,
+            "val_loss": 0.95817
+          },
+          {
+            "epoch": 8,
+            "train_loss": 0.50141,
+            "val_loss": 0.95524
+          },
+          {
+            "epoch": 9,
+            "train_loss": 0.48182,
+            "val_loss": 0.95002
+          },
+          {
+            "epoch": 10,
+            "train_loss": 0.46241,
+            "val_loss": 0.94017
+          },
+          {
+            "epoch": 11,
+            "train_loss": 0.4399,
+            "val_loss": 0.92706
+          },
+          {
+            "epoch": 12,
+            "train_loss": 0.41197,
+            "val_loss": 0.91199
+          },
+          {
+            "epoch": 13,
+            "train_loss": 0.40422,
+            "val_loss": 0.89848
+          },
+          {
+            "epoch": 14,
+            "train_loss": 0.38434,
+            "val_loss": 0.88908
+          },
+          {
+            "epoch": 15,
+            "train_loss": 0.37671,
+            "val_loss": 0.88411
+          },
+          {
+            "epoch": 16,
+            "train_loss": 0.37264,
+            "val_loss": 0.88372
+          },
+          {
+            "epoch": 17,
+            "train_loss": 0.33507,
+            "val_loss": 0.88205
+          },
+          {
+            "epoch": 18,
+            "train_loss": 0.33576,
+            "val_loss": 0.87856
+          },
+          {
+            "epoch": 19,
+            "train_loss": 0.31217,
+            "val_loss": 0.87398
+          },
+          {
+            "epoch": 20,
+            "train_loss": 0.30375,
+            "val_loss": 0.86669
+          },
+          {
+            "epoch": 21,
+            "train_loss": 0.30422,
+            "val_loss": 0.85853
+          },
+          {
+            "epoch": 22,
+            "train_loss": 0.29314,
+            "val_loss": 0.84669
+          },
+          {
+            "epoch": 23,
+            "train_loss": 0.28379,
+            "val_loss": 0.8375
+          },
+          {
+            "epoch": 24,
+            "train_loss": 0.27731,
+            "val_loss": 0.83096
+          },
+          {
+            "epoch": 25,
+            "train_loss": 0.28491,
+            "val_loss": 0.83184
+          },
+          {
+            "epoch": 26,
+            "train_loss": 0.28123,
+            "val_loss": 0.83626
+          },
+          {
+            "epoch": 27,
+            "train_loss": 0.26467,
+            "val_loss": 0.84355
+          },
+          {
+            "epoch": 28,
+            "train_loss": 0.26287,
+            "val_loss": 0.84815
+          },
+          {
+            "epoch": 29,
+            "train_loss": 0.25854,
+            "val_loss": 0.84973
+          },
+          {
+            "epoch": 30,
+            "train_loss": 0.25428,
+            "val_loss": 0.85187
+          },
+          {
+            "epoch": 31,
+            "train_loss": 0.25554,
+            "val_loss": 0.85174
+          },
+          {
+            "epoch": 32,
+            "train_loss": 0.24156,
+            "val_loss": 0.85289
+          },
+          {
+            "epoch": 33,
+            "train_loss": 0.24122,
+            "val_loss": 0.85378
+          },
+          {
+            "epoch": 34,
+            "train_loss": 0.24756,
+            "val_loss": 0.85805
+          },
+          {
+            "epoch": 35,
+            "train_loss": 0.24764,
+            "val_loss": 0.86168
+          },
+          {
+            "epoch": 36,
+            "train_loss": 0.23624,
+            "val_loss": 0.86628
+          },
+          {
+            "epoch": 37,
+            "train_loss": 0.23314,
+            "val_loss": 0.87108
+          },
+          {
+            "epoch": 38,
+            "train_loss": 0.24078,
+            "val_loss": 0.87265
+          },
+          {
+            "epoch": 39,
+            "train_loss": 0.23687,
+            "val_loss": 0.87247
+          },
+          {
+            "epoch": 40,
+            "train_loss": 0.23775,
+            "val_loss": 0.87197
+          },
+          {
+            "epoch": 41,
+            "train_loss": 0.22604,
+            "val_loss": 0.87209
+          },
+          {
+            "epoch": 42,
+            "train_loss": 0.22823,
+            "val_loss": 0.87173
+          },
+          {
+            "epoch": 43,
+            "train_loss": 0.23807,
+            "val_loss": 0.87129
+          },
+          {
+            "epoch": 44,
+            "train_loss": 0.22996,
+            "val_loss": 0.8706
+          },
+          {
+            "epoch": 45,
+            "train_loss": 0.22853,
+            "val_loss": 0.87072
+          },
+          {
+            "epoch": 46,
+            "train_loss": 0.23248,
+            "val_loss": 0.87069
+          },
+          {
+            "epoch": 47,
+            "train_loss": 0.23692,
+            "val_loss": 0.87071
+          },
+          {
+            "epoch": 48,
+            "train_loss": 0.22929,
+            "val_loss": 0.87085
+          },
+          {
+            "epoch": 49,
+            "train_loss": 0.23749,
+            "val_loss": 0.8709
+          },
+          {
+            "epoch": 50,
+            "train_loss": 0.21815,
+            "val_loss": 0.87111
+          },
+          {
+            "epoch": 51,
+            "train_loss": 0.23055,
+            "val_loss": 0.87149
+          },
+          {
+            "epoch": 52,
+            "train_loss": 0.23683,
+            "val_loss": 0.87179
+          },
+          {
+            "epoch": 53,
+            "train_loss": 0.23503,
+            "val_loss": 0.87189
+          },
+          {
+            "epoch": 54,
+            "train_loss": 0.23105,
+            "val_loss": 0.87195
+          },
+          {
+            "epoch": 55,
+            "train_loss": 0.22251,
+            "val_loss": 0.87197
+          }
+        ]
+      },
+      "fold_history": [
+        {
+          "fold": 1,
+          "train_n": 51,
+          "val_n": 9,
+          "test_n": 18,
+          "train_span": "2010-03-17..2016-06-15",
+          "test_span": "2017-09-20..2019-11-20",
+          "oos_metric_name": "Brier",
+          "oos_metric": 0.5309,
+          "baseline_metric": 0.7778
+        },
+        {
+          "fold": 2,
+          "train_n": 67,
+          "val_n": 11,
+          "test_n": 19,
+          "train_span": "2010-03-17..2018-06-20",
+          "test_span": "2019-12-18..2022-03-16",
+          "oos_metric_name": "Brier",
+          "oos_metric": 0.165,
+          "baseline_metric": 0.2105
+        },
+        {
+          "fold": 3,
+          "train_n": 83,
+          "val_n": 14,
+          "test_n": 19,
+          "train_span": "2010-03-17..2020-06-17",
+          "test_span": "2022-05-04..2024-07-31",
+          "oos_metric_name": "Brier",
+          "oos_metric": 0.5959,
+          "baseline_metric": 1.0526
+        },
+        {
+          "fold": 4,
+          "train_n": 99,
+          "val_n": 17,
+          "test_n": 19,
+          "train_span": "2010-03-17..2022-06-15",
+          "test_span": "2024-09-18..2026-10-28",
+          "oos_metric_name": "Brier",
+          "oos_metric": 0.5031,
+          "baseline_metric": 0.7368
+        }
+      ],
+      "oos_history": [
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-01-31T19:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 5.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2024-01-31",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": -0.6,
+          "predicted_p10": -0.6000315770506859,
+          "predicted_p25": -0.6000315770506859,
+          "predicted_p75": 0.0,
+          "predicted_p90": 0.0,
+          "fomc_prob_cut": 0.1132,
+          "fomc_prob_hold": 0.7976,
+          "fomc_prob_hike": 0.0892,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.6,
+          "signed_error": 0.6,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-03-20T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 5.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2024-03-20",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 0.0,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 0.024892762303352356,
+          "predicted_p90": 0.024892762303352356,
+          "fomc_prob_cut": 0.1212,
+          "fomc_prob_hold": 0.7567,
+          "fomc_prob_hike": 0.1222,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.0,
+          "signed_error": -0.0,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-05-01T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 5.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2024-05-01",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": -0.1,
+          "predicted_p10": -0.09684339165687561,
+          "predicted_p25": -0.09684339165687561,
+          "predicted_p75": 0.0,
+          "predicted_p90": 0.0,
+          "fomc_prob_cut": 0.1129,
+          "fomc_prob_hold": 0.7781,
+          "fomc_prob_hike": 0.109,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.1,
+          "signed_error": 0.1,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-06-12T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 5.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2024-06-12",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": -0.2,
+          "predicted_p10": -0.17127227038145065,
+          "predicted_p25": -0.17127227038145065,
+          "predicted_p75": 0.0,
+          "predicted_p90": 0.0,
+          "fomc_prob_cut": 0.0959,
+          "fomc_prob_hold": 0.8151,
+          "fomc_prob_hike": 0.089,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.2,
+          "signed_error": 0.2,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-07-31T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 5.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2024-07-31",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 0.0,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 0.03418494015932083,
+          "predicted_p90": 0.03418494015932083,
+          "fomc_prob_cut": 0.0617,
+          "fomc_prob_hold": 0.8753,
+          "fomc_prob_hike": 0.063,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.0,
+          "signed_error": -0.0,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-09-18T18:00:00+00:00",
+          "actual_value": -50.0,
+          "previous_value": 5.5,
+          "actual_class": "cut",
+          "source": "oos_walk_forward",
+          "release_date": "2024-09-18",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": -0.3,
+          "predicted_p10": -0.2708662301301956,
+          "predicted_p25": -0.2708662301301956,
+          "predicted_p75": 0.0,
+          "predicted_p90": 0.0,
+          "fomc_prob_cut": 0.1039,
+          "fomc_prob_hold": 0.8031,
+          "fomc_prob_hike": 0.093,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 49.7,
+          "signed_error": -49.7,
+          "baseline_abs_error": 50.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-11-07T19:00:00+00:00",
+          "actual_value": -25.0,
+          "previous_value": 5.0,
+          "actual_class": "cut",
+          "source": "oos_walk_forward",
+          "release_date": "2024-11-07",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": -0.3,
+          "predicted_p10": -0.2806421369314194,
+          "predicted_p25": -0.2806421369314194,
+          "predicted_p75": 0.0,
+          "predicted_p90": 0.0,
+          "fomc_prob_cut": 0.1451,
+          "fomc_prob_hold": 0.721,
+          "fomc_prob_hike": 0.1339,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 24.7,
+          "signed_error": -24.7,
+          "baseline_abs_error": 25.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2024-12-18T19:00:00+00:00",
+          "actual_value": -25.0,
+          "previous_value": 4.75,
+          "actual_class": "cut",
+          "source": "oos_walk_forward",
+          "release_date": "2024-12-18",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 0.7,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 0.672527402639389,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.1464,
+          "fomc_prob_hold": 0.6804,
+          "fomc_prob_hike": 0.1733,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 25.7,
+          "signed_error": -25.7,
+          "baseline_abs_error": 25.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-01-29T19:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 4.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2025-01-29",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 1.7,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.7093677073717117,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.1009,
+          "fomc_prob_hold": 0.7298,
+          "fomc_prob_hike": 0.1693,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 1.7,
+          "signed_error": -1.7,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-03-19T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 4.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2025-03-19",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 1.6,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.5680773183703423,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.0986,
+          "fomc_prob_hold": 0.7401,
+          "fomc_prob_hike": 0.1613,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 1.6,
+          "signed_error": -1.6,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-05-07T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 4.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2025-05-07",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 0.8,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 0.8092032745480537,
+          "predicted_p90": 0.8092032745480537,
+          "fomc_prob_cut": 0.0798,
+          "fomc_prob_hold": 0.808,
+          "fomc_prob_hike": 0.1122,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.8,
+          "signed_error": -0.8,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-06-18T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 4.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2025-06-18",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 0.9,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 0.8574455976486206,
+          "predicted_p90": 0.8574455976486206,
+          "fomc_prob_cut": 0.0917,
+          "fomc_prob_hold": 0.7823,
+          "fomc_prob_hike": 0.126,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.9,
+          "signed_error": -0.9,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-07-30T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 4.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2025-07-30",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 0.8,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 0.7883433252573013,
+          "predicted_p90": 0.7883433252573013,
+          "fomc_prob_cut": 0.0981,
+          "fomc_prob_hold": 0.7723,
+          "fomc_prob_hike": 0.1296,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 0.8,
+          "signed_error": -0.8,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-08-22T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 4.5,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2025-08-22",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 1.0,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.0136701166629791,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.1115,
+          "fomc_prob_hold": 0.7365,
+          "fomc_prob_hike": 0.152,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 1.0,
+          "signed_error": -1.0,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-09-17T18:00:00+00:00",
+          "actual_value": -25.0,
+          "previous_value": 4.5,
+          "actual_class": "cut",
+          "source": "oos_walk_forward",
+          "release_date": "2025-09-17",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": -0.2,
+          "predicted_p10": -0.2472473308444023,
+          "predicted_p25": -0.2472473308444023,
+          "predicted_p75": 0.0,
+          "predicted_p90": 0.0,
+          "fomc_prob_cut": 0.1309,
+          "fomc_prob_hold": 0.7482,
+          "fomc_prob_hike": 0.121,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 24.8,
+          "signed_error": -24.8,
+          "baseline_abs_error": 25.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-10-29T18:00:00+00:00",
+          "actual_value": -25.0,
+          "previous_value": 4.25,
+          "actual_class": "cut",
+          "source": "oos_walk_forward",
+          "release_date": "2025-10-29",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 1.6,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.5780432149767876,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.0997,
+          "fomc_prob_hold": 0.7374,
+          "fomc_prob_hike": 0.1628,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 26.6,
+          "signed_error": -26.6,
+          "baseline_abs_error": 25.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2025-12-10T19:00:00+00:00",
+          "actual_value": -25.0,
+          "previous_value": 4.0,
+          "actual_class": "cut",
+          "source": "oos_walk_forward",
+          "release_date": "2025-12-10",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 0.2,
+          "predicted_p10": -25.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 0.16261301934719086,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.17,
+          "fomc_prob_hold": 0.6535,
+          "fomc_prob_hike": 0.1765,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 25.2,
+          "signed_error": -25.2,
+          "baseline_abs_error": 25.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2026-01-28T19:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 3.75,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2026-01-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 1.9,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.9208857789635658,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.1005,
+          "fomc_prob_hold": 0.7221,
+          "fomc_prob_hike": 0.1774,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 1.9,
+          "signed_error": -1.9,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2026-03-18T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 3.75,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2026-03-18",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 2.8,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 2.7662111446261406,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.0908,
+          "fomc_prob_hold": 0.7078,
+          "fomc_prob_hike": 0.2014,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 2.8,
+          "signed_error": -2.8,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2026-04-29T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 3.75,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2026-04-29",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 1.9,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.938004232943058,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.0878,
+          "fomc_prob_hold": 0.747,
+          "fomc_prob_hike": 0.1653,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 1.9,
+          "signed_error": -1.9,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2026-06-17T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 3.75,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2026-06-17",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 2.3,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 2.302398346364498,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.0755,
+          "fomc_prob_hold": 0.7568,
+          "fomc_prob_hike": 0.1676,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 2.3,
+          "signed_error": -2.3,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2026-07-29T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 3.75,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2026-07-29",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 2.0,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.976298727095127,
+          "predicted_p90": 1.976298727095127,
+          "fomc_prob_cut": 0.0673,
+          "fomc_prob_hold": 0.7863,
+          "fomc_prob_hike": 0.1464,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 2.0,
+          "signed_error": -2.0,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2026-09-16T18:00:00+00:00",
+          "actual_value": 25.0,
+          "previous_value": 3.75,
+          "actual_class": "hike",
+          "source": "oos_walk_forward",
+          "release_date": "2026-09-16",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 8.4,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 25.0,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.0761,
+          "fomc_prob_hold": 0.5101,
+          "fomc_prob_hike": 0.4138,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 16.6,
+          "signed_error": 16.6,
+          "baseline_abs_error": 25.0,
+          "within_80_interval": true,
+          "direction_hit": false
+        },
+        {
+          "event_code": "fomc",
+          "release_timestamp_utc": "2026-10-28T18:00:00+00:00",
+          "actual_value": 0.0,
+          "previous_value": 4.0,
+          "actual_class": "hold",
+          "source": "oos_walk_forward",
+          "release_date": "2026-10-28",
+          "model_name": "PyTorch_LSTM",
+          "unit": "bps",
+          "predicted_p50": 2.0,
+          "predicted_p10": 0.0,
+          "predicted_p25": 0.0,
+          "predicted_p75": 1.983666978776455,
+          "predicted_p90": 25.0,
+          "fomc_prob_cut": 0.089,
+          "fomc_prob_hold": 0.7427,
+          "fomc_prob_hike": 0.1683,
+          "fomc_predicted_action": "HOLD",
+          "predicted_class": "hold",
+          "abs_error": 2.0,
+          "signed_error": -2.0,
+          "baseline_abs_error": 0.0,
+          "within_80_interval": true,
+          "direction_hit": true
+        }
+      ]
+    }
+  },
+  "xau_response_model": {
+    "prediction_mode": "continuous_quantile_regression",
+    "selected_model": "PyTorch_LSTM",
+    "n_oos": 394,
+    "pips_mae": 83.1,
+    "pips_baseline_mae": 83.0,
+    "pips_skill_pct": -0.16,
+    "pips_rmse": 145.2,
+    "pips_pinball_loss": 31.67,
+    "pips_rank_ic": 0.046,
+    "pips_rank_ic_pvalue": 0.35797,
+    "bps_mae": 34.99,
+    "bps_baseline_mae": 34.94,
+    "bps_skill_pct": -0.14,
+    "interval_80_coverage_pct": 74.9,
+    "range_mae_pips": 74.2,
+    "range_baseline_mae_pips": 71.2,
+    "range_skill_pct": -4.23,
+    "range_rank_ic": 0.655,
+    "range_rank_ic_pvalue": 0.0,
+    "range_bps_mae": 32.09,
+    "range_bps_skill_pct": -1.98,
+    "range_bps_rank_ic": 0.207,
+    "direction_accuracy_pct": 48.5,
+    "direction_pvalue": 0.57952,
+    "cqr_margin_bps": 4.21,
+    "candidates": {
+      "PyTorch_LSTM": {
+        "n_oos": 394,
+        "pips_mae": 83.1,
+        "pips_baseline_mae": 83.0,
+        "pips_skill_pct": -0.16,
+        "pips_rmse": 145.2,
+        "pips_pinball_loss": 31.67,
+        "pips_rank_ic": 0.046,
+        "pips_rank_ic_pvalue": 0.35797,
+        "bps_mae": 34.99,
+        "bps_baseline_mae": 34.94,
+        "bps_skill_pct": -0.14,
+        "interval_80_coverage_pct": 74.9,
+        "range_mae_pips": 74.2,
+        "range_baseline_mae_pips": 71.2,
+        "range_skill_pct": -4.23,
+        "range_rank_ic": 0.655,
+        "range_rank_ic_pvalue": 0.0,
+        "range_bps_mae": 32.09,
+        "range_bps_skill_pct": -1.98,
+        "range_bps_rank_ic": 0.207,
+        "direction_accuracy_pct": 48.5,
+        "direction_pvalue": 0.57952
+      },
+      "PyTorch_GRU": {
+        "n_oos": 394,
+        "pips_mae": 82.7,
+        "pips_baseline_mae": 83.0,
+        "pips_skill_pct": 0.27,
+        "pips_rmse": 144.9,
+        "pips_pinball_loss": 31.8,
+        "pips_rank_ic": 0.002,
+        "pips_rank_ic_pvalue": 0.97194,
+        "bps_mae": 34.94,
+        "bps_baseline_mae": 34.94,
+        "bps_skill_pct": 0.0,
+        "interval_80_coverage_pct": 75.1,
+        "range_mae_pips": 75.4,
+        "range_baseline_mae_pips": 71.2,
+        "range_skill_pct": -5.85,
+        "range_rank_ic": 0.661,
+        "range_rank_ic_pvalue": 0.0,
+        "range_bps_mae": 32.46,
+        "range_bps_skill_pct": -3.16,
+        "range_bps_rank_ic": 0.171,
+        "direction_accuracy_pct": 50.8,
+        "direction_pvalue": 0.80116
+      },
+      "PyTorch_TemporalTransformer": {
+        "n_oos": 394,
+        "pips_mae": 83.8,
+        "pips_baseline_mae": 83.0,
+        "pips_skill_pct": -1.05,
+        "pips_rmse": 145.9,
+        "pips_pinball_loss": 32.05,
+        "pips_rank_ic": 0.034,
+        "pips_rank_ic_pvalue": 0.49905,
+        "bps_mae": 35.15,
+        "bps_baseline_mae": 34.94,
+        "bps_skill_pct": -0.61,
+        "interval_80_coverage_pct": 75.4,
+        "range_mae_pips": 75.5,
+        "range_baseline_mae_pips": 71.2,
+        "range_skill_pct": -5.95,
+        "range_rank_ic": 0.641,
+        "range_rank_ic_pvalue": 0.0,
+        "range_bps_mae": 32.38,
+        "range_bps_skill_pct": -2.89,
+        "range_bps_rank_ic": 0.206,
+        "direction_accuracy_pct": 48.0,
+        "direction_pvalue": 0.44988
+      }
+    },
+    "training_history": {
+      "best_epoch": 27,
+      "best_val_loss": 0.70226,
+      "epochs": [
+        {
+          "epoch": 1,
+          "train_loss": 2.9104,
+          "val_loss": 2.9413
+        },
+        {
+          "epoch": 2,
+          "train_loss": 2.56183,
+          "val_loss": 2.52246
+        },
+        {
+          "epoch": 3,
+          "train_loss": 2.11362,
+          "val_loss": 1.98212
+        },
+        {
+          "epoch": 4,
+          "train_loss": 1.55757,
+          "val_loss": 1.33055
+        },
+        {
+          "epoch": 5,
+          "train_loss": 1.03554,
+          "val_loss": 0.80709
+        },
+        {
+          "epoch": 6,
+          "train_loss": 0.83527,
+          "val_loss": 0.78723
+        },
+        {
+          "epoch": 7,
+          "train_loss": 0.83995,
+          "val_loss": 0.75589
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.77883,
+          "val_loss": 0.77297
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.76182,
+          "val_loss": 0.74392
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.73057,
+          "val_loss": 0.72515
+        },
+        {
+          "epoch": 11,
+          "train_loss": 0.71426,
+          "val_loss": 0.72426
+        },
+        {
+          "epoch": 12,
+          "train_loss": 0.72482,
+          "val_loss": 0.71854
+        },
+        {
+          "epoch": 13,
+          "train_loss": 0.70633,
+          "val_loss": 0.71353
+        },
+        {
+          "epoch": 14,
+          "train_loss": 0.69087,
+          "val_loss": 0.70923
+        },
+        {
+          "epoch": 15,
+          "train_loss": 0.69237,
+          "val_loss": 0.70692
+        },
+        {
+          "epoch": 16,
+          "train_loss": 0.68803,
+          "val_loss": 0.70467
+        },
+        {
+          "epoch": 17,
+          "train_loss": 0.67283,
+          "val_loss": 0.70464
+        },
+        {
+          "epoch": 18,
+          "train_loss": 0.66205,
+          "val_loss": 0.70236
+        },
+        {
+          "epoch": 19,
+          "train_loss": 0.67384,
+          "val_loss": 0.70344
+        },
+        {
+          "epoch": 20,
+          "train_loss": 0.66075,
+          "val_loss": 0.70249
+        },
+        {
+          "epoch": 21,
+          "train_loss": 0.66698,
+          "val_loss": 0.7053
+        },
+        {
+          "epoch": 22,
+          "train_loss": 0.66293,
+          "val_loss": 0.70479
+        },
+        {
+          "epoch": 23,
+          "train_loss": 0.64126,
+          "val_loss": 0.70534
+        },
+        {
+          "epoch": 24,
+          "train_loss": 0.64801,
+          "val_loss": 0.70432
+        },
+        {
+          "epoch": 25,
+          "train_loss": 0.65196,
+          "val_loss": 0.70542
+        },
+        {
+          "epoch": 26,
+          "train_loss": 0.64156,
+          "val_loss": 0.70435
+        },
+        {
+          "epoch": 27,
+          "train_loss": 0.64613,
+          "val_loss": 0.7053
+        },
+        {
+          "epoch": 28,
+          "train_loss": 0.64405,
+          "val_loss": 0.70405
+        },
+        {
+          "epoch": 29,
+          "train_loss": 0.63212,
+          "val_loss": 0.7039
+        },
+        {
+          "epoch": 30,
+          "train_loss": 0.64327,
+          "val_loss": 0.70653
+        },
+        {
+          "epoch": 31,
+          "train_loss": 0.6375,
+          "val_loss": 0.7034
+        },
+        {
+          "epoch": 32,
+          "train_loss": 0.62245,
+          "val_loss": 0.70226
+        },
+        {
+          "epoch": 33,
+          "train_loss": 0.63782,
+          "val_loss": 0.703
+        },
+        {
+          "epoch": 34,
+          "train_loss": 0.62613,
+          "val_loss": 0.70561
+        },
+        {
+          "epoch": 35,
+          "train_loss": 0.63917,
+          "val_loss": 0.7049
+        },
+        {
+          "epoch": 36,
+          "train_loss": 0.62702,
+          "val_loss": 0.70322
+        },
+        {
+          "epoch": 37,
+          "train_loss": 0.6273,
+          "val_loss": 0.70254
+        },
+        {
+          "epoch": 38,
+          "train_loss": 0.6312,
+          "val_loss": 0.70228
+        },
+        {
+          "epoch": 39,
+          "train_loss": 0.6354,
+          "val_loss": 0.70237
+        },
+        {
+          "epoch": 40,
+          "train_loss": 0.62282,
+          "val_loss": 0.70299
+        },
+        {
+          "epoch": 41,
+          "train_loss": 0.62088,
+          "val_loss": 0.70329
+        },
+        {
+          "epoch": 42,
+          "train_loss": 0.62409,
+          "val_loss": 0.70327
+        },
+        {
+          "epoch": 43,
+          "train_loss": 0.63741,
+          "val_loss": 0.70318
+        },
+        {
+          "epoch": 44,
+          "train_loss": 0.61861,
+          "val_loss": 0.70319
+        },
+        {
+          "epoch": 45,
+          "train_loss": 0.62524,
+          "val_loss": 0.70318
+        }
+      ]
+    },
+    "fold_history": [
+      {
+        "fold": 1,
+        "train_n": 274,
+        "val_n": 48,
+        "test_n": 98,
+        "train_span": "2010-02-12..2016-07-01",
+        "test_span": "2017-08-28..2019-11-13",
+        "oos_metric_name": "Pips MAE / Range MAE",
+        "oos_metric": 34.1,
+        "oos_range_mae": 30.6
+      },
+      {
+        "fold": 2,
+        "train_n": 357,
+        "val_n": 63,
+        "test_n": 99,
+        "train_span": "2010-02-12..2018-06-01",
+        "test_span": "2019-11-20..2022-03-04",
+        "oos_metric_name": "Pips MAE / Range MAE",
+        "oos_metric": 57.1,
+        "oos_range_mae": 56.7
+      },
+      {
+        "fold": 3,
+        "train_n": 442,
+        "val_n": 77,
+        "test_n": 98,
+        "train_span": "2010-02-12..2020-05-13",
+        "test_span": "2022-04-28..2024-08-02",
+        "oos_metric_name": "Pips MAE / Range MAE",
+        "oos_metric": 81.1,
+        "oos_range_mae": 71.7
+      },
+      {
+        "fold": 4,
+        "train_n": 525,
+        "val_n": 92,
+        "test_n": 99,
+        "train_span": "2010-02-12..2022-06-03",
+        "test_span": "2024-08-13..2026-12-04",
+        "oos_metric_name": "Pips MAE / Range MAE",
+        "oos_metric": 159.6,
+        "oos_range_mae": 137.5
+      }
+    ],
+    "oos_history": [
+      {
+        "event_code": "cpi",
+        "release_timestamp_utc": "2026-05-13T12:30:00+00:00",
+        "actual_pips": -136.3,
+        "actual_range_pips": 259.9,
+        "actual_bps": -29.0,
+        "actual_range_bps": 55.3,
+        "reference_spot_usd": 4716.69,
+        "release_date": "2026-05-13",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -370.4,
+        "pred_p25": -102.7,
+        "pred_p50": -10.6,
+        "pred_p75": 142.4,
+        "pred_p90": 358.8,
+        "pred_bps_p50": -2.25,
+        "pred_range_pips": 288.7,
+        "pred_range_bps": 61.22,
+        "abs_error_pips": 125.7,
+        "signed_error_pips": -125.7,
+        "range_abs_error_pips": 28.8,
+        "within_80_interval": true,
+        "direction_hit": true
+      },
+      {
+        "event_code": "pce",
+        "release_timestamp_utc": "2026-05-28T12:30:00+00:00",
+        "actual_pips": 441.0,
+        "actual_range_pips": 540.8,
+        "actual_bps": 100.5,
+        "actual_range_bps": 123.3,
+        "reference_spot_usd": 4446.98,
+        "release_date": "2026-05-28",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -348.1,
+        "pred_p25": -97.7,
+        "pred_p50": -12.1,
+        "pred_p75": 132.4,
+        "pred_p90": 339.0,
+        "pred_bps_p50": -2.73,
+        "pred_range_pips": 254.6,
+        "pred_range_bps": 57.26,
+        "abs_error_pips": 453.1,
+        "signed_error_pips": 453.1,
+        "range_abs_error_pips": 286.2,
+        "within_80_interval": false,
+        "direction_hit": false
+      },
+      {
+        "event_code": "nfp",
+        "release_timestamp_utc": "2026-06-05T12:30:00+00:00",
+        "actual_pips": -639.2,
+        "actual_range_pips": 709.7,
+        "actual_bps": -143.0,
+        "actual_range_bps": 158.8,
+        "reference_spot_usd": 4461.38,
+        "release_date": "2026-06-05",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -365.4,
+        "pred_p25": -102.1,
+        "pred_p50": -0.5,
+        "pred_p75": 143.6,
+        "pred_p90": 352.5,
+        "pred_bps_p50": -0.11,
+        "pred_range_pips": 292.3,
+        "pred_range_bps": 65.51,
+        "abs_error_pips": 638.7,
+        "signed_error_pips": -638.7,
+        "range_abs_error_pips": 417.4,
+        "within_80_interval": false,
+        "direction_hit": true
+      },
+      {
+        "event_code": "cpi",
+        "release_timestamp_utc": "2026-06-12T12:30:00+00:00",
+        "actual_pips": -151.7,
+        "actual_range_pips": 268.3,
+        "actual_bps": -36.1,
+        "actual_range_bps": 63.8,
+        "reference_spot_usd": 4219.62,
+        "release_date": "2026-06-12",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -329.7,
+        "pred_p25": -92.0,
+        "pred_p50": -11.2,
+        "pred_p75": 126.8,
+        "pred_p90": 325.7,
+        "pred_bps_p50": -2.65,
+        "pred_range_pips": 256.0,
+        "pred_range_bps": 60.68,
+        "abs_error_pips": 140.5,
+        "signed_error_pips": -140.5,
+        "range_abs_error_pips": 12.3,
+        "within_80_interval": true,
+        "direction_hit": true
+      },
+      {
+        "event_code": "fomc",
+        "release_timestamp_utc": "2026-06-17T18:00:00+00:00",
+        "actual_pips": -935.9,
+        "actual_range_pips": 1105.6,
+        "actual_bps": -213.7,
+        "actual_range_bps": 252.4,
+        "reference_spot_usd": 4330.73,
+        "release_date": "2026-06-17",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -353.0,
+        "pred_p25": -101.9,
+        "pred_p50": -8.1,
+        "pred_p75": 137.5,
+        "pred_p90": 345.2,
+        "pred_bps_p50": -1.87,
+        "pred_range_pips": 276.7,
+        "pred_range_bps": 63.9,
+        "abs_error_pips": 927.8,
+        "signed_error_pips": -927.8,
+        "range_abs_error_pips": 828.9,
+        "within_80_interval": false,
+        "direction_hit": true
+      },
+      {
+        "event_code": "pce",
+        "release_timestamp_utc": "2026-06-26T12:30:00+00:00",
+        "actual_pips": 129.8,
+        "actual_range_pips": 259.0,
+        "actual_bps": 32.1,
+        "actual_range_bps": 64.0,
+        "reference_spot_usd": 4014.26,
+        "release_date": "2026-06-26",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -314.3,
+        "pred_p25": -87.6,
+        "pred_p50": -11.5,
+        "pred_p75": 118.7,
+        "pred_p90": 305.9,
+        "pred_bps_p50": -2.86,
+        "pred_range_pips": 232.1,
+        "pred_range_bps": 57.82,
+        "abs_error_pips": 141.3,
+        "signed_error_pips": 141.3,
+        "range_abs_error_pips": 26.9,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "nfp",
+        "release_timestamp_utc": "2026-07-03T12:30:00+00:00",
+        "actual_pips": -43.7,
+        "actual_range_pips": 112.7,
+        "actual_bps": -10.5,
+        "actual_range_bps": 27.0,
+        "reference_spot_usd": 4125.95,
+        "release_date": "2026-07-03",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -338.3,
+        "pred_p25": -99.5,
+        "pred_p50": -6.7,
+        "pred_p75": 129.0,
+        "pred_p90": 329.1,
+        "pred_bps_p50": -1.61,
+        "pred_range_pips": 278.8,
+        "pred_range_bps": 67.57,
+        "abs_error_pips": 37.0,
+        "signed_error_pips": -37.0,
+        "range_abs_error_pips": 166.1,
+        "within_80_interval": true,
+        "direction_hit": true
+      },
+      {
+        "event_code": "cpi",
+        "release_timestamp_utc": "2026-07-13T12:30:00+00:00",
+        "actual_pips": 108.6,
+        "actual_range_pips": 138.0,
+        "actual_bps": 26.8,
+        "actual_range_bps": 34.0,
+        "reference_spot_usd": 4120.56,
+        "release_date": "2026-07-13",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -326.1,
+        "pred_p25": -85.1,
+        "pred_p50": -2.6,
+        "pred_p75": 127.5,
+        "pred_p90": 316.6,
+        "pred_bps_p50": -0.64,
+        "pred_range_pips": 299.3,
+        "pred_range_bps": 72.63,
+        "abs_error_pips": 111.2,
+        "signed_error_pips": 111.2,
+        "range_abs_error_pips": 161.3,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "pce",
+        "release_timestamp_utc": "2026-07-28T12:30:00+00:00",
+        "actual_pips": 11.1,
+        "actual_range_pips": 153.6,
+        "actual_bps": 2.8,
+        "actual_range_bps": 38.1,
+        "reference_spot_usd": 4073.07,
+        "release_date": "2026-07-28",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -322.9,
+        "pred_p25": -83.7,
+        "pred_p50": -11.3,
+        "pred_p75": 113.5,
+        "pred_p90": 296.2,
+        "pred_bps_p50": -2.78,
+        "pred_range_pips": 257.6,
+        "pred_range_bps": 63.24,
+        "abs_error_pips": 22.4,
+        "signed_error_pips": 22.4,
+        "range_abs_error_pips": 104.0,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "fomc",
+        "release_timestamp_utc": "2026-07-29T18:00:00+00:00",
+        "actual_pips": 638.2,
+        "actual_range_pips": 687.6,
+        "actual_bps": 157.9,
+        "actual_range_bps": 170.1,
+        "reference_spot_usd": 4024.61,
+        "release_date": "2026-07-29",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -332.5,
+        "pred_p25": -95.5,
+        "pred_p50": -5.0,
+        "pred_p75": 131.8,
+        "pred_p90": 318.3,
+        "pred_bps_p50": -1.25,
+        "pred_range_pips": 248.6,
+        "pred_range_bps": 61.76,
+        "abs_error_pips": 643.2,
+        "signed_error_pips": 643.2,
+        "range_abs_error_pips": 439.0,
+        "within_80_interval": false,
+        "direction_hit": false
+      },
+      {
+        "event_code": "nfp",
+        "release_timestamp_utc": "2026-08-07T12:30:00+00:00",
+        "actual_pips": 402.5,
+        "actual_range_pips": 708.7,
+        "actual_bps": 93.1,
+        "actual_range_bps": 164.0,
+        "reference_spot_usd": 4251.93,
+        "release_date": "2026-08-07",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -347.5,
+        "pred_p25": -101.9,
+        "pred_p50": -3.8,
+        "pred_p75": 132.2,
+        "pred_p90": 340.5,
+        "pred_bps_p50": -0.88,
+        "pred_range_pips": 284.9,
+        "pred_range_bps": 67.02,
+        "abs_error_pips": 406.3,
+        "signed_error_pips": 406.3,
+        "range_abs_error_pips": 423.8,
+        "within_80_interval": false,
+        "direction_hit": false
+      },
+      {
+        "event_code": "cpi",
+        "release_timestamp_utc": "2026-08-13T12:30:00+00:00",
+        "actual_pips": 141.8,
+        "actual_range_pips": 211.9,
+        "actual_bps": 32.3,
+        "actual_range_bps": 48.3,
+        "reference_spot_usd": 4414.1,
+        "release_date": "2026-08-13",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -344.4,
+        "pred_p25": -102.7,
+        "pred_p50": -15.4,
+        "pred_p75": 131.1,
+        "pred_p90": 338.1,
+        "pred_bps_p50": -3.48,
+        "pred_range_pips": 285.2,
+        "pred_range_bps": 64.61,
+        "abs_error_pips": 157.2,
+        "signed_error_pips": 157.2,
+        "range_abs_error_pips": 73.3,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "pce",
+        "release_timestamp_utc": "2026-08-28T12:30:00+00:00",
+        "actual_pips": 81.7,
+        "actual_range_pips": 145.3,
+        "actual_bps": 17.8,
+        "actual_range_bps": 31.6,
+        "reference_spot_usd": 4594.14,
+        "release_date": "2026-08-28",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -355.4,
+        "pred_p25": -98.9,
+        "pred_p50": -11.5,
+        "pred_p75": 130.6,
+        "pred_p90": 348.1,
+        "pred_bps_p50": -2.51,
+        "pred_range_pips": 256.3,
+        "pred_range_bps": 55.78,
+        "abs_error_pips": 93.2,
+        "signed_error_pips": 93.2,
+        "range_abs_error_pips": 111.0,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "nfp",
+        "release_timestamp_utc": "2026-09-04T12:30:00+00:00",
+        "actual_pips": -725.0,
+        "actual_range_pips": 1045.0,
+        "actual_bps": -160.6,
+        "actual_range_bps": 231.5,
+        "reference_spot_usd": 4526.9,
+        "release_date": "2026-09-04",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -386.6,
+        "pred_p25": -128.8,
+        "pred_p50": -20.9,
+        "pred_p75": 132.4,
+        "pred_p90": 355.0,
+        "pred_bps_p50": -4.61,
+        "pred_range_pips": 338.8,
+        "pred_range_bps": 74.83,
+        "abs_error_pips": 704.1,
+        "signed_error_pips": -704.1,
+        "range_abs_error_pips": 706.2,
+        "within_80_interval": false,
+        "direction_hit": true
+      },
+      {
+        "event_code": "cpi",
+        "release_timestamp_utc": "2026-09-15T12:30:00+00:00",
+        "actual_pips": 62.0,
+        "actual_range_pips": 253.0,
+        "actual_bps": 14.3,
+        "actual_range_bps": 58.5,
+        "reference_spot_usd": 4329.0,
+        "release_date": "2026-09-15",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -342.0,
+        "pred_p25": -99.0,
+        "pred_p50": -13.2,
+        "pred_p75": 130.1,
+        "pred_p90": 331.6,
+        "pred_bps_p50": -3.06,
+        "pred_range_pips": 268.9,
+        "pred_range_bps": 62.12,
+        "abs_error_pips": 75.2,
+        "signed_error_pips": 75.2,
+        "range_abs_error_pips": 15.9,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "fomc",
+        "release_timestamp_utc": "2026-09-16T18:00:00+00:00",
+        "actual_pips": -977.0,
+        "actual_range_pips": 1158.0,
+        "actual_bps": -222.1,
+        "actual_range_bps": 263.2,
+        "reference_spot_usd": 4323.3,
+        "release_date": "2026-09-16",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -359.9,
+        "pred_p25": -100.4,
+        "pred_p50": -2.2,
+        "pred_p75": 144.6,
+        "pred_p90": 346.5,
+        "pred_bps_p50": -0.51,
+        "pred_range_pips": 287.6,
+        "pred_range_bps": 66.52,
+        "abs_error_pips": 974.8,
+        "signed_error_pips": -974.8,
+        "range_abs_error_pips": 870.4,
+        "within_80_interval": false,
+        "direction_hit": true
+      },
+      {
+        "event_code": "pce",
+        "release_timestamp_utc": "2026-09-28T12:30:00+00:00",
+        "actual_pips": 54.0,
+        "actual_range_pips": 288.0,
+        "actual_bps": 12.9,
+        "actual_range_bps": 68.9,
+        "reference_spot_usd": 4294.6,
+        "release_date": "2026-09-28",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -343.1,
+        "pred_p25": -98.9,
+        "pred_p50": -5.9,
+        "pred_p75": 135.5,
+        "pred_p90": 332.2,
+        "pred_bps_p50": -1.37,
+        "pred_range_pips": 271.8,
+        "pred_range_bps": 63.3,
+        "abs_error_pips": 59.9,
+        "signed_error_pips": 59.9,
+        "range_abs_error_pips": 16.2,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "nfp",
+        "release_timestamp_utc": "2026-10-02T12:30:00+00:00",
+        "actual_pips": 366.0,
+        "actual_range_pips": 546.0,
+        "actual_bps": 86.9,
+        "actual_range_bps": 129.6,
+        "reference_spot_usd": 4211.5,
+        "release_date": "2026-10-02",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -339.7,
+        "pred_p25": -91.5,
+        "pred_p50": 7.2,
+        "pred_p75": 141.2,
+        "pred_p90": 339.9,
+        "pred_bps_p50": 1.71,
+        "pred_range_pips": 301.9,
+        "pred_range_bps": 71.69,
+        "abs_error_pips": 358.8,
+        "signed_error_pips": 358.8,
+        "range_abs_error_pips": 244.1,
+        "within_80_interval": false,
+        "direction_hit": true
+      },
+      {
+        "event_code": "cpi",
+        "release_timestamp_utc": "2026-10-13T12:30:00+00:00",
+        "actual_pips": -59.0,
+        "actual_range_pips": 138.0,
+        "actual_bps": -14.0,
+        "actual_range_bps": 32.8,
+        "reference_spot_usd": 4194.3,
+        "release_date": "2026-10-13",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -332.1,
+        "pred_p25": -94.4,
+        "pred_p50": -11.2,
+        "pred_p75": 126.9,
+        "pred_p90": 319.5,
+        "pred_bps_p50": -2.67,
+        "pred_range_pips": 251.1,
+        "pred_range_bps": 59.87,
+        "abs_error_pips": 47.8,
+        "signed_error_pips": -47.8,
+        "range_abs_error_pips": 113.1,
+        "within_80_interval": true,
+        "direction_hit": true
+      },
+      {
+        "event_code": "pce",
+        "release_timestamp_utc": "2026-10-28T12:30:00+00:00",
+        "actual_pips": 82.0,
+        "actual_range_pips": 163.0,
+        "actual_bps": 20.2,
+        "actual_range_bps": 40.2,
+        "reference_spot_usd": 4075.8,
+        "release_date": "2026-10-28",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -318.7,
+        "pred_p25": -92.0,
+        "pred_p50": -7.3,
+        "pred_p75": 118.2,
+        "pred_p90": 309.2,
+        "pred_bps_p50": -1.79,
+        "pred_range_pips": 227.8,
+        "pred_range_bps": 55.89,
+        "abs_error_pips": 89.3,
+        "signed_error_pips": 89.3,
+        "range_abs_error_pips": 64.8,
+        "within_80_interval": true,
+        "direction_hit": false
+      },
+      {
+        "event_code": "fomc",
+        "release_timestamp_utc": "2026-10-28T18:00:00+00:00",
+        "actual_pips": -74.0,
+        "actual_range_pips": 443.0,
+        "actual_bps": -18.3,
+        "actual_range_bps": 109.3,
+        "reference_spot_usd": 4075.8,
+        "release_date": "2026-10-28",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -335.9,
+        "pred_p25": -98.0,
+        "pred_p50": -3.3,
+        "pred_p75": 130.9,
+        "pred_p90": 321.4,
+        "pred_bps_p50": -0.8,
+        "pred_range_pips": 247.4,
+        "pred_range_bps": 60.71,
+        "abs_error_pips": 70.7,
+        "signed_error_pips": -70.7,
+        "range_abs_error_pips": 195.6,
+        "within_80_interval": true,
+        "direction_hit": true
+      },
+      {
+        "event_code": "nfp",
+        "release_timestamp_utc": "2026-11-06T13:30:00+00:00",
+        "actual_pips": -174.0,
+        "actual_range_pips": 416.0,
+        "actual_bps": -42.7,
+        "actual_range_bps": 102.2,
+        "reference_spot_usd": 4095.4,
+        "release_date": "2026-11-06",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -342.8,
+        "pred_p25": -109.4,
+        "pred_p50": -14.4,
+        "pred_p75": 117.9,
+        "pred_p90": 314.0,
+        "pred_bps_p50": -3.5,
+        "pred_range_pips": 272.0,
+        "pred_range_bps": 66.43,
+        "abs_error_pips": 159.6,
+        "signed_error_pips": -159.6,
+        "range_abs_error_pips": 144.0,
+        "within_80_interval": true,
+        "direction_hit": true
+      },
+      {
+        "event_code": "cpi",
+        "release_timestamp_utc": "2026-11-13T13:30:00+00:00",
+        "actual_pips": -78.0,
+        "actual_range_pips": 338.0,
+        "actual_bps": -20.0,
+        "actual_range_bps": 86.8,
+        "reference_spot_usd": 3884.7,
+        "release_date": "2026-11-13",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -301.3,
+        "pred_p25": -83.8,
+        "pred_p50": -10.7,
+        "pred_p75": 116.4,
+        "pred_p90": 298.5,
+        "pred_bps_p50": -2.75,
+        "pred_range_pips": 229.4,
+        "pred_range_bps": 59.05,
+        "abs_error_pips": 67.3,
+        "signed_error_pips": -67.3,
+        "range_abs_error_pips": 108.6,
+        "within_80_interval": true,
+        "direction_hit": true
+      },
+      {
+        "event_code": "nfp",
+        "release_timestamp_utc": "2026-12-04T13:30:00+00:00",
+        "actual_pips": 608.0,
+        "actual_range_pips": 854.0,
+        "actual_bps": 165.6,
+        "actual_range_bps": 232.6,
+        "reference_spot_usd": 3752.8,
+        "release_date": "2026-12-04",
+        "model_name": "PyTorch_LSTM",
+        "pred_p10": -302.2,
+        "pred_p25": -82.5,
+        "pred_p50": 3.9,
+        "pred_p75": 120.9,
+        "pred_p90": 299.8,
+        "pred_bps_p50": 1.04,
+        "pred_range_pips": 264.3,
+        "pred_range_bps": 70.43,
+        "abs_error_pips": 604.1,
+        "signed_error_pips": 604.1,
+        "range_abs_error_pips": 589.7,
+        "within_80_interval": false,
+        "direction_hit": true
+      }
+    ]
+  }
+}

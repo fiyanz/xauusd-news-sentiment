@@ -46,15 +46,27 @@ def test_calendar_enriched_structure():
     for col in expected_cols:
         assert col in df.columns, f"Missing column {col} in enriched calendar"
 
-    # Verify surprise = actual - previous calculation. Consensus forecasts are
-    # unavailable from keyless sources, so surprise uses the documented fallback
-    # method (actual_minus_previous); forecast is null.
-    assert df["forecast"].isna().all(), "forecast must be null (no keyless consensus source)"
+    # Verify surprise calculations match documented method; consensus forecasts only if from faireconomy_ff.
+    has_fc = df["forecast"].notna()
+    assert not has_fc.any() or (df.loc[has_fc, "forecast_source"] == "faireconomy_ff").all()
     comparable = df.dropna(subset=["actual", "previous", "surprise_val"])
     assert not comparable.empty, "Expected at least some rows with actual/previous/surprise"
-    diff = (comparable["actual"] - comparable["previous"] - comparable["surprise_val"]).abs()
-    assert (diff < 1e-3).all(), "Surprise value must equal actual - previous"
-    assert (comparable["surprise_method"] == "actual_minus_previous").all()
+    prev_rows = comparable[comparable["surprise_method"] == "actual_minus_previous"]
+    assert not prev_rows.empty
+    diff_prev = (prev_rows["actual"] - prev_rows["previous"] - prev_rows["surprise_val"]).abs()
+    assert (diff_prev < 1e-3).all(), "Surprise value must equal actual - previous"
+
+    fc_rows = comparable[comparable["surprise_method"] == "actual_minus_forecast"]
+    if not fc_rows.empty:
+        diff_fc = (fc_rows["actual"] - fc_rows["forecast"] - fc_rows["surprise_val"]).abs()
+        assert (diff_fc < 1e-3).all(), "Surprise value must equal actual - forecast"
+
+    # Pastikan jadwal resmi FOMC Desember (9 Des UTC / 10 Des WIB) & event makro tambahan hadir.
+    fomc_dec = df[(df["event_name"] == "FOMC Statement & Rate Decision") & (df["timestamp_utc"].str.startswith("2026-12-09"))]
+    assert not fomc_dec.empty
+    assert not bool(fomc_dec["is_simulated"].iloc[0])
+    for extra_ev in ("PPI Final Demand m/m", "Core CPI m/m", "US Unemployment Rate", "Average Hourly Earnings m/m", "US Retail Sales m/m", "US Real GDP q/q (Annualized)"):
+        assert extra_ev in set(df["event_name"].unique()), f"Missing additional macro event {extra_ev}"
 
     # Simulated rows must not carry invented numbers.
     sim = df[df["is_simulated"] == True]  # noqa: E712

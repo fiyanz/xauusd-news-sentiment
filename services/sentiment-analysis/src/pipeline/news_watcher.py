@@ -39,9 +39,59 @@ _repo_service_dir = Path(__file__).resolve().parents[2]
 if str(_repo_service_dir) not in sys.path:
     sys.path.insert(0, str(_repo_service_dir))
 
+from src.acquire.calendar import (  # noqa: E402
+    enrich_economic_calendar,
+    has_pending_released_event,
+    write_calendar_provenance,
+)
 from src.acquire.news import DEFAULT_RSS_FEEDS, fetch_feed_articles, load_config  # noqa: E402
 from src.models.predict import refresh_prediction_from_rss  # noqa: E402
 from src.pipeline.sync import run_full_sync  # noqa: E402
+
+CALENDAR_POST_RELEASE_COOLDOWN_S = 900  # 15 menit cooldown bila rilis BLS/FRED belum keluar
+_last_calendar_refresh_monotonic = 0.0
+
+
+def _maybe_refresh_calendar_after_release(
+    cfg: dict,
+    sync_lock: threading.Lock | None = None,
+) -> None:
+    """Refresh ringan kalender ekonomi bila ada rilis HIGH-impact lampau yang belum terisi."""
+    global _last_calendar_refresh_monotonic
+    data_cfg = cfg.get("data", {})
+    cal_complete = data_cfg.get(
+        "calendar_file_complete",
+        "data/raw/calendar/economic_calendar_enriched.csv",
+    )
+    cal_raw = data_cfg.get("calendar_file_raw") or cal_complete
+    if not has_pending_released_event(cal_complete):
+        return
+    now_mono = time.monotonic()
+    if (
+        _last_calendar_refresh_monotonic > 0
+        and now_mono - _last_calendar_refresh_monotonic < CALENDAR_POST_RELEASE_COOLDOWN_S
+    ):
+        return
+    acquired = True if sync_lock is None else sync_lock.acquire(blocking=False)
+    if not acquired:
+        return
+    try:
+        _last_calendar_refresh_monotonic = now_mono
+        print("[CalendarWatcher] Event HIGH-impact sudah rilis & actual masih kosong — refresh BLS/FRED...")
+        enrich_economic_calendar(cal_raw, cal_complete, force_refresh=True)
+        write_calendar_provenance(cal_complete)
+        try:
+            from src.models.dl_event_forecaster import refresh_event_forecasts_from_config
+
+            refresh_event_forecasts_from_config(fast=True, cfg=cfg)
+            print("[CalendarWatcher] Cascade re-forecast cepat via checkpoint diperbarui pasca-rilis.")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[CalendarWatcher] Cascade re-forecast gagal: {exc}")
+    except Exception as exc:  # noqa: BLE001 - jangan hentikan watcher loop
+        print(f"[CalendarWatcher] Gagal refresh kalender pasca-rilis: {exc}")
+    finally:
+        if sync_lock is not None:
+            sync_lock.release()
 
 STATE_PATH = "data/processed/news_watcher_state.json"
 STATUS_PATH = "data/processed/news_watcher_status.json"
@@ -207,6 +257,7 @@ def run_news_watcher_loop(
     cycle = 0
     while (max_cycles is None or cycle < max_cycles) and not (stop_event and stop_event.is_set()):
         cycle += 1
+        _maybe_refresh_calendar_after_release(cfg, sync_lock=sync_lock)
         started = _now()
         _write_status({"status": "polling", "cycle": cycle, "started_at": started})
         try:

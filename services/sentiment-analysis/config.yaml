@@ -9,6 +9,10 @@ macro:
     us10y: "^TNX"
     dxy: "DX-Y.NYB"
     oil: "CL=F"
+    zq: "ZQ=F"
+  fred_daily_series:
+    us2y: "DGS2"
+  monthly_output_file: "data/raw/macro/macro_monthly_indicators.csv"
   start_date: "2010-01-01"
   # None -> today (UTC); keeps the macro artifact from going stale.
   end_date: null

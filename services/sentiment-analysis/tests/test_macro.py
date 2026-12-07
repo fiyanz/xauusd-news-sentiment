@@ -24,7 +24,7 @@ def test_macro_required_columns():
     df = pd.read_csv(MACRO_FILE)
     assert "date" in df.columns
 
-    assets = ["us10y", "dxy", "oil"]
+    assets = ["us10y", "us2y", "dxy", "oil", "zq"]
     for asset in assets:
         assert f"{asset}_close" in df.columns, f"Missing {asset}_close"
         assert f"{asset}_delta_1d" in df.columns, f"Missing {asset}_delta_1d"
@@ -35,6 +35,10 @@ def test_macro_required_columns():
         assert f"macro_{asset}_lag1d" in df.columns
         assert f"macro_{asset}_delta1d" in df.columns
         assert f"macro_{asset}_delta5d" in df.columns
+
+    assert "fedfunds_implied_rate" in df.columns
+    assert "fedfunds_implied_rate_delta_5d" in df.columns
+    assert "yield_curve_2s10s" in df.columns
 
     # Verify no NaN values in features
     assert df.isna().sum().sum() == 0, "Macro context should have zero missing values"
@@ -61,7 +65,7 @@ def test_point_in_time_shift1_lag():
     At date T, feature_close must equal raw_close at date T-1.
     """
     df = pd.read_csv(MACRO_FILE)
-    assets = ["us10y", "dxy", "oil"]
+    assets = ["us10y", "us2y", "dxy", "oil", "zq"]
 
     for asset in assets:
         close_lagged = df[f"{asset}_close"].to_numpy()
@@ -81,8 +85,15 @@ def test_point_in_time_shift1_lag():
         assert not np.allclose(close_lagged[1:], raw_close[1:]), f"Lookahead detected: {asset} lagged matches current raw"
 
 
-def test_fetch_and_align_execution(tmp_path: Path):
-    """Test the acquisition function runs end-to-end and outputs valid CSV."""
+def test_fetch_and_align_execution(tmp_path: Path, monkeypatch):
+    """Test the acquisition function runs end-to-end and outputs valid CSV (offline-safe)."""
+    dates = pd.bdate_range("2023-11-27", "2024-02-01")
+    fake_df = pd.DataFrame(
+        {"Close": np.linspace(3.9, 4.3, len(dates))},
+        index=dates,
+    )
+    monkeypatch.setattr("src.acquire.macro.yf.download", lambda *args, **kwargs: fake_df)
+
     out_file = str(tmp_path / "test_macro.csv")
     df = fetch_and_align_macro_data(
         tickers={"us10y": "^TNX"},
@@ -97,3 +108,15 @@ def test_fetch_and_align_execution(tmp_path: Path):
     assert "us10y_raw_close" in df.columns
     # Check shift 1
     assert np.isclose(df["us10y_close"].iloc[1], df["us10y_raw_close"].iloc[0])
+
+
+def test_monthly_macro_indicators_exist_and_pit_safe():
+    """Pastikan data bulanan PPI/UNRATE/Upah/CPI ada dengan timestamp PIT M+1 yang aman."""
+    monthly_file = "data/raw/macro/macro_monthly_indicators.csv"
+    assert os.path.exists(monthly_file), f"Monthly macro file missing at {monthly_file}"
+    df = pd.read_csv(monthly_file)
+    required_series = {"PPIFIS", "UNRATE", "CES0500000003", "CPIAUCSL", "CPILFESL"}
+    assert required_series.issubset(set(df["series_id"].unique()))
+    obs_dt = pd.to_datetime(df["obs_month"], utc=True)
+    avail_dt = pd.to_datetime(df["available_utc"], utc=True)
+    assert (avail_dt - obs_dt >= pd.Timedelta(days=27)).all()

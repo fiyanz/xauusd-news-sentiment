@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 # Direktori service (services/sentiment-analysis). Pipeline memakai path
@@ -33,6 +33,8 @@ os.chdir(_SERVICE_DIR)
 # Artifact prediksi & signifikansi ditulis pipeline relatif terhadap service dir.
 _PREDICTION_PATH = _SERVICE_DIR / "data" / "processed" / "latest_prediction.json"
 _SIGNIFICANCE_PATH = _SERVICE_DIR / "reports" / "significance.json"
+_EVENT_FORECASTS_PATH = _SERVICE_DIR / "data" / "processed" / "upcoming_event_forecasts.json"
+_EVENT_EVAL_PATH = _SERVICE_DIR / "reports" / "event_forecast_eval.json"
 
 # Lock single-flight cross-request: hanya satu run_full_sync / fast-refresh
 # yang menulis artifact pada satu waktu.
@@ -195,6 +197,121 @@ def significance():
     )
 
 
+@app.get("/events/forecasts")
+def event_forecasts():
+    """Kembalikan proyeksi event makro mendatang + skenario XAU/USD."""
+    return _read_json_or_503(
+        _EVENT_FORECASTS_PATH,
+        "upcoming_event_forecasts.json belum ada; jalankan event forecaster terlebih dahulu.",
+        "gagal membaca proyeksi event",
+    )
+
+
+@app.get("/events/forecasts/{event_code}")
+def event_forecast_by_code(event_code: str):
+    """Kembalikan proyeksi event spesifik (nfp | cpi | pce | fomc)."""
+    code = event_code.strip().lower()
+    if code == "core_pce":
+        code = "pce"
+    try:
+        with open(_EVENT_FORECASTS_PATH, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+    except FileNotFoundError:
+        return JSONResponse(
+            {"status": "unavailable", "reason": "upcoming_event_forecasts.json belum tersedia."},
+            status_code=503,
+        )
+    except (OSError, json.JSONDecodeError) as exc:
+        return JSONResponse(
+            {"status": "unavailable", "reason": f"gagal membaca proyeksi event: {exc}"},
+            status_code=503,
+        )
+
+    matches = [fc for fc in (payload.get("forecasts") or []) if str(fc.get("event_code")).lower() == code]
+    if not matches:
+        return JSONResponse(
+            {"status": "unavailable", "reason": f"Proyeksi untuk event '{event_code}' tidak ditemukan."},
+            status_code=404,
+        )
+    return JSONResponse(
+        {
+            "status": "ok",
+            "generated_at_utc": payload.get("generated_at_utc"),
+            "forecast": matches[0],
+        }
+    )
+
+
+@app.get("/events/evaluation")
+def event_evaluation():
+    """Kembalikan laporan evaluasi OOS Walk-Forward CV per event makro."""
+    return _read_json_or_503(
+        _EVENT_EVAL_PATH,
+        "reports/event_forecast_eval.json belum ada; jalankan event forecaster terlebih dahulu.",
+        "gagal membaca evaluasi event forecaster",
+    )
+
+
+@app.get("/events/archive")
+def event_archive(
+    dataset: str = "macro",
+    source: str = "all",
+    event_code: str = "all",
+    format: str = "json",
+    limit: int = 500,
+):
+    """Kembalikan atau ekspor arsip permanen Prediksi vs Aktual (JSON / CSV)."""
+    from src.models.forecast_archive import (
+        DEFAULT_ARCHIVE_DIR,
+        export_archive_csv,
+        load_forecast_archive,
+    )
+
+    ds = "xau" if dataset.strip().lower() == "xau" else "macro"
+    if format.strip().lower() == "csv":
+        csv_text = export_archive_csv(
+            archive_dir=DEFAULT_ARCHIVE_DIR,
+            dataset=ds,
+            source=source,
+            event_code=event_code,
+        )
+        return Response(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{ds}_pred_vs_actual.csv"'},
+        )
+    return JSONResponse(
+        load_forecast_archive(
+            archive_dir=DEFAULT_ARCHIVE_DIR,
+            dataset=ds,
+            source=source,
+            event_code=event_code,
+            limit=limit,
+        )
+    )
+
+
+@app.post("/events/forecast/refresh")
+def refresh_event_forecasts(fast: bool = False):
+    """Jalankan ulang Pre-Event Forecaster + Direct XAU/USD Impact secara sinkron."""
+    if not _sync_lock.acquire(blocking=False):
+        return JSONResponse({"status": "busy", "reason": "Sync lain sedang berjalan."}, status_code=409)
+    try:
+        from src.acquire.news import load_config
+        from src.models.dl_event_forecaster import refresh_event_forecasts_from_config
+
+        cfg = load_config()
+        res = refresh_event_forecasts_from_config(fast=fast, cfg=cfg)
+        return JSONResponse(res)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(
+            {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"},
+            status_code=503,
+        )
+    finally:
+        _sync_lock.release()
+
+
 @app.post("/predict/news")
 def predict_news(req: PredictNewsRequest):
     """Prediksi dampak berita baru memakai champion_fair_model.joblib yang ada."""
@@ -223,3 +340,43 @@ def predict_news(req: PredictNewsRequest):
     if result.get("status") == "unavailable":
         return JSONResponse(result, status_code=503)
     return JSONResponse(result)
+
+
+@app.post("/calendar/refresh")
+def refresh_calendar(force_refresh: bool = True):
+    """Refresh ringan kalender ekonomi BLS/FRED tanpa menunggu full pipeline sync."""
+    if not _sync_lock.acquire(blocking=False):
+        return JSONResponse({"status": "busy", "reason": "Sync lain sedang berjalan."}, status_code=409)
+    try:
+        from src.acquire.calendar import enrich_economic_calendar, write_calendar_provenance
+        from src.acquire.news import load_config
+
+        cfg = load_config()
+        data_cfg = cfg.get("data", {})
+        cal_complete = data_cfg.get(
+            "calendar_file_complete",
+            "data/raw/calendar/economic_calendar_enriched.csv",
+        )
+        cal_raw = data_cfg.get("calendar_file_raw") or cal_complete
+        df = enrich_economic_calendar(cal_raw, cal_complete, force_refresh=force_refresh)
+        write_calendar_provenance(cal_complete)
+        try:
+            from src.models.dl_event_forecaster import refresh_event_forecasts_from_config
+
+            refresh_event_forecasts_from_config(fast=True, cfg=cfg)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Serve] Cascade re-forecast pasca /calendar/refresh gagal: {exc}")
+        n_real = int((~df["is_simulated"]).sum()) if "is_simulated" in df.columns else 0
+        return {
+            "status": "ok",
+            "total_events": int(len(df)),
+            "real_events": n_real,
+            "simulated_events": int(len(df) - n_real),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse(
+            {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"},
+            status_code=503,
+        )
+    finally:
+        _sync_lock.release()

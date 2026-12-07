@@ -39,15 +39,22 @@ def test_calendar_has_provenance_columns():
     for col in ["actual", "forecast", "previous", "surprise_val", "z_score"]:
         assert sim[col].isna().all(), f"Simulated rows must have null {col}, found values"
 
-    # No consensus forecast source exists keyless: forecast must be null and the
-    # surprise must use the documented fallback method.
-    assert df["forecast"].isna().all(), "forecast must be null (no keyless consensus source)"
-    real_with_prev = df[(df["is_simulated"] == False) & df["previous"].notna()]  # noqa: E712
-    assert (real_with_prev["surprise_method"] == "actual_minus_previous").all(), (
-        "surprise_method must be actual_minus_previous when a previous value exists"
+    # Forecast hanya boleh terisi bila ada consensus source nyata (bukan karangan).
+    has_fc = df["forecast"].notna()
+    assert not has_fc.any() or (df.loc[has_fc, "forecast_source"] == "faireconomy_ff").all(), (
+        "forecast may only be non-null when sourced from faireconomy_ff"
     )
-    diff = (real_with_prev["actual"] - real_with_prev["previous"] - real_with_prev["surprise_val"]).abs()
-    assert (diff < 1e-3).all(), "surprise_val must equal actual - previous"
+    real_with_actual = df[(df["is_simulated"] == False) & df["actual"].notna()]  # noqa: E712
+    assert not real_with_actual.empty
+    m_prev = real_with_actual[real_with_actual["surprise_method"] == "actual_minus_previous"]
+    assert not m_prev.empty
+    diff_prev = (m_prev["actual"] - m_prev["previous"] - m_prev["surprise_val"]).abs()
+    assert (diff_prev < 1e-3).all(), "surprise_val must equal actual - previous"
+
+    m_fc = real_with_actual[real_with_actual["surprise_method"] == "actual_minus_forecast"]
+    if not m_fc.empty:
+        diff_fc = (m_fc["actual"] - m_fc["forecast"] - m_fc["surprise_val"]).abs()
+        assert (diff_fc < 1e-3).all(), "surprise_val must equal actual - forecast"
 
 
 def test_calendar_has_real_actuals_from_public_sources():

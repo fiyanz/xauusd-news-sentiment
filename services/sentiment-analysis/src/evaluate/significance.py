@@ -208,9 +208,11 @@ def compare_to_baseline(
     base_ic, base_p = spearman_rank_ic(y_true, pred_base)
     full_ic, _ = spearman_rank_ic(y_true, pred_full)
     paired = paired_ic_test(y_true, pred_full, pred_base, seed=seed)
-    delta = round(float(full_ic - base_ic), 4)
+    base_ic_r = round(float(base_ic), 4)
+    full_ic_r = round(float(full_ic), 4)
+    delta = round(full_ic_r - base_ic_r, 4)
     return {
-        "baseline_rank_ic": round(float(base_ic), 4),
+        "baseline_rank_ic": base_ic_r,
         "baseline_rank_ic_pvalue": round(float(base_p), 5),
         "delta_rank_ic": delta,
         "paired_ic_test": paired,

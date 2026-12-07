@@ -24,7 +24,12 @@ from src.acquire.price import (
     refresh_price_data,
     write_price_provenance,
 )
-from src.acquire.macro import fetch_and_align_macro_data
+from src.acquire.macro import (
+    DEFAULT_FRED_DAILY_SERIES,
+    DEFAULT_TICKERS,
+    fetch_and_align_macro_data,
+    fetch_and_align_monthly_macro_indicators,
+)
 from src.acquire.calendar import enrich_economic_calendar, write_calendar_provenance
 from src.acquire.news import acquire_news_sentiment, write_news_provenance, load_config
 from src.process.harmonize import harmonize_dataset
@@ -60,15 +65,19 @@ def run_full_sync(write_prediction: bool = True) -> dict:
     print("\n--- Step 2/8: Intraday 5m/15m Sync ---")
     refresh_intraday_data()
 
-    # 3. Macro Data Refresh (US10Y, DXY, Oil with PIT lag)
+    # 3. Macro Data Refresh (US10Y, US2Y, DXY, Oil, ZQ=F + Monthly PPI/UNRATE/Wages/CPI with PIT lag)
     print("\n--- Step 3/8: Macro Covariates Sync ---")
     m_cfg = cfg.get("macro", {})
     fetch_and_align_macro_data(
-        tickers=m_cfg.get("tickers", {"us10y": "^TNX", "dxy": "DX-Y.NYB", "oil": "CL=F"}),
+        tickers=m_cfg.get("tickers", DEFAULT_TICKERS),
         start_date=m_cfg.get("start_date", "2010-01-01"),
         end_date=m_cfg.get("end_date"),  # None -> today
         output_path=m_cfg.get("output_file", "data/raw/macro/macro_context.csv"),
         lag_days=m_cfg.get("lag_days", 1),
+        fred_daily_series=m_cfg.get("fred_daily_series", DEFAULT_FRED_DAILY_SERIES),
+    )
+    fetch_and_align_monthly_macro_indicators(
+        output_path=m_cfg.get("monthly_output_file", "data/raw/macro/macro_monthly_indicators.csv"),
     )
 
     # 4. Calendar Data Enrichment (real BLS/FRED actuals)
@@ -294,6 +303,25 @@ def run_full_sync(write_prediction: bool = True) -> dict:
         print(f"[PipelineSync] Retrain/evaluasi gagal: {exc}")
         prediction = {"status": "unavailable", "reason": str(exc)}
 
+    # 9b. Pre-Event Macro Forecaster & Direct XAU/USD Release Impact
+    print("\n--- Step 9b/9: Pre-Event Macro Forecaster ---")
+    event_forecasts = None
+    try:
+        from src.models.event_forecaster import train_and_forecast_events
+
+        event_forecasts = train_and_forecast_events(
+            calendar_path=calendar_csv,
+            macro_path=m_cfg.get("output_file", "data/raw/macro/macro_context.csv"),
+            price_path=data_cfg.get("price_file_complete", "data/raw/price/xauusd_h1_complete.csv"),
+            news_path=corpus_path,
+        )
+        print(
+            f"[PipelineSync] Pre-Event Forecasts: {len(event_forecasts.get('forecasts', []))} event mendatang."
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[PipelineSync] Pre-Event Forecaster gagal: {type(exc).__name__}: {exc}")
+        event_forecasts = {"status": "unavailable", "reason": str(exc)}
+
     print("\n" + "=" * 60)
     if prediction:
         print(f"[PipelineSync] Pipeline Sync Finished! Status: {prediction.get('status', 'ok')}")
@@ -301,7 +329,7 @@ def run_full_sync(write_prediction: bool = True) -> dict:
         print("[PipelineSync] Pipeline Sync Finished!")
     print("=" * 60)
 
-    return {"prediction": prediction, "provenance": provenance_path}
+    return {"prediction": prediction, "event_forecasts": event_forecasts, "provenance": provenance_path}
 
 
 if __name__ == "__main__":
