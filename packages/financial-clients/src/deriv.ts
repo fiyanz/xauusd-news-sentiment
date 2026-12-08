@@ -320,6 +320,18 @@ export interface DerivOpenContract {
   status: string;
 }
 
+export interface DerivProfitTableRow {
+  contractId: string;
+  symbol: string;
+  contractType: "MULTUP" | "MULTDOWN" | string;
+  buyPrice: number;
+  sellPrice: number;
+  profit: number;
+  purchaseTime: number;
+  sellTime: number;
+  longcode: string;
+}
+
 export interface DerivTradingTransport {
   send(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   close(): void;
@@ -712,6 +724,68 @@ export class DerivTradingClient {
         buyPrice: Number(c.buy_price ?? 0),
         longcode: String(c.longcode ?? ""),
       }));
+  }
+
+  async getProfitTable(limit: number = 30, symbol?: string): Promise<DerivProfitTableRow[]> {
+    await this.ensureDemoAuthorized();
+    const safeLimit = Math.min(Math.max(Math.trunc(limit) || 30, 1), 100);
+    const res = await this.rpc({
+      profit_table: 1,
+      description: 1,
+      limit: safeLimit,
+      sort: "DESC",
+    });
+    const transactions =
+      (res.profit_table as { transactions?: Array<Record<string, unknown>> } | undefined)
+        ?.transactions ?? [];
+
+    const mapped: DerivProfitTableRow[] = [];
+    for (const tx of transactions) {
+      const contractId = String(tx.contract_id ?? "").trim();
+      if (!contractId) continue;
+
+      const shortcode = String(tx.shortcode ?? "");
+      const longcode = String(tx.longcode ?? "");
+      const rawSymbol = String(tx.underlying_symbol ?? tx.symbol ?? "");
+      const inferredSymbol =
+        rawSymbol ||
+        (shortcode.toUpperCase().includes("FRXXAUUSD") || /Gold\/USD/i.test(longcode)
+          ? "frxXAUUSD"
+          : "");
+
+      if (symbol) {
+        const symMatch =
+          inferredSymbol === symbol ||
+          shortcode.toUpperCase().includes(symbol.toUpperCase()) ||
+          (symbol === "frxXAUUSD" && /Gold\/USD/i.test(longcode));
+        if (!symMatch) continue;
+      }
+
+      const upperShort = shortcode.toUpperCase();
+      const contractType = upperShort.includes("MULTDOWN")
+        ? "MULTDOWN"
+        : upperShort.includes("MULTUP")
+        ? "MULTUP"
+        : /select\s+'Down'/i.test(longcode)
+        ? "MULTDOWN"
+        : "MULTUP";
+
+      const buyPrice = Number(tx.buy_price ?? 0);
+      const sellPrice = Number(tx.sell_price ?? 0);
+      const profit = Number((sellPrice - buyPrice).toFixed(2));
+      mapped.push({
+        contractId,
+        symbol: inferredSymbol || symbol || "frxXAUUSD",
+        contractType,
+        buyPrice: Number.isFinite(buyPrice) ? buyPrice : 0,
+        sellPrice: Number.isFinite(sellPrice) ? sellPrice : 0,
+        profit: Number.isFinite(profit) ? profit : 0,
+        purchaseTime: Number(tx.purchase_time ?? 0) || 0,
+        sellTime: Number(tx.sell_time ?? 0) || 0,
+        longcode,
+      });
+    }
+    return mapped;
   }
 
   close(): void {

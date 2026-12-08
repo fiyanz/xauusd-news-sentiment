@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   Bot,
@@ -10,7 +11,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  MessageSquare,
+  MoreHorizontal,
   Plug,
   Plus,
   RefreshCw,
@@ -23,15 +24,13 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type { EVDecisionReport, TradeProposal } from "@repo/types";
-import {
-  ActionButton,
-  Badge,
-  EmptyNote,
-  Section,
-  toneText,
-  type Tone,
-} from "./dock-ui";
+import type {
+  EVDecisionReport,
+  TradeProposal,
+  UpcomingEventForecast,
+} from "@repo/types";
+import { ActionButton, Badge, EmptyNote, toneText, type Tone } from "./dock-ui";
+import { MarkdownContent, stripLeakedToolCalls } from "./markdown-content";
 
 interface ProviderStatusEntry {
   role: "chat" | "decision" | "sentiment" | "deriv";
@@ -130,6 +129,15 @@ interface ChatItem {
   proposedTrades?: TradeProposal[];
 }
 
+export type AgentSidebarView =
+  | "chat"
+  | "signals"
+  | "tools"
+  | "memory"
+  | "skills"
+  | "briefings"
+  | "api";
+
 function biasTone(bias: string): Tone {
   if (bias === "BULLISH") return "blue";
   if (bias === "BEARISH") return "red";
@@ -153,24 +161,36 @@ function formatUtcShort(epochSec: number): string {
 }
 
 export default function AgentPanel({
+  nextEvent,
+  livePrice,
+  activeContextLabel,
   onDecisionSync,
+  onTradesSync,
+  onOpenTradeHistory,
+  onActiveViewChange,
   onClose,
 }: {
+  nextEvent?: UpcomingEventForecast | null;
+  livePrice?: number | null;
+  activeContextLabel?: string;
   onDecisionSync?: (report: EVDecisionReport | null) => void;
+  onTradesSync?: (trades: TradeProposal[]) => void;
+  onOpenTradeHistory?: () => void;
+  onActiveViewChange?: (view: AgentSidebarView) => void;
   onClose?: () => void;
 }) {
   const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null);
   const [evDecision, setEvDecision] = useState<EVDecisionReport | null>(null);
   const [decisionModel, setDecisionModel] = useState<DecisionModelResult | null>(null);
   const [loadingEv, setLoadingEv] = useState(false);
-  const [showEvPillars, setShowEvPillars] = useState(false);
   const [providerTests, setProviderTests] = useState<
     Record<string, { status: string; latencyMs?: number; reason?: string; testing?: boolean }>
   >({});
 
-  const [activeView, setActiveView] = useState<
-    "chat" | "trades" | "memory" | "skills" | "tools" | "briefings" | "api"
-  >("chat");
+  const [activeView, setActiveView] = useState<AgentSidebarView>("chat");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
   const [chatMode, setChatMode] = useState<"qa" | "auto_trade">("qa");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatItem[]>([]);
@@ -196,12 +216,39 @@ export default function AgentPanel({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const tradesLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (tradesLoadedRef.current) {
+      onTradesSync?.(trades);
+    }
+  }, [trades, onTradesSync]);
+
+  const changeView = useCallback(
+    (next: AgentSidebarView) => {
+      setActiveView(next);
+      setMenuOpen(false);
+      onActiveViewChange?.(next);
+    },
+    [onActiveViewChange]
+  );
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [menuOpen]);
 
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [inputText]);
 
   const stopStreaming = () => {
@@ -213,7 +260,7 @@ export default function AgentPanel({
     const [statusRes, tradesRes, memRes, skillsRes, toolsRes, briefRes] =
       await Promise.allSettled([
         fetch("/api/agent/status").then((r) => r.json()),
-        fetch("/api/agent/trades?limit=20").then((r) => r.json()),
+        fetch("/api/agent/trades?limit=50").then((r) => r.json()),
         fetch("/api/agent/memories").then((r) => r.json()),
         fetch("/api/agent/skills").then((r) => r.json()),
         fetch("/api/agent/tools").then((r) => r.json()),
@@ -224,7 +271,8 @@ export default function AgentPanel({
       setAgentStatus(statusRes.value);
     }
     if (tradesRes.status === "fulfilled" && Array.isArray(tradesRes.value?.trades)) {
-      setTrades(tradesRes.value.trades);
+      tradesLoadedRef.current = true;
+      setTrades(tradesRes.value.trades as TradeProposal[]);
     }
     if (memRes.status === "fulfilled" && Array.isArray(memRes.value?.memories)) {
       setMemories(memRes.value.memories);
@@ -278,7 +326,7 @@ export default function AgentPanel({
     if (!text || isStreaming) return;
     if (!promptOverride) setInputText("");
 
-    setActiveView("chat");
+    changeView("chat");
     const userMsg: ChatItem = { id: `u_${Date.now()}`, role: "user", content: text };
     const assistantId = `a_${Date.now()}`;
     const assistantPlaceholder: ChatItem = {
@@ -317,6 +365,8 @@ export default function AgentPanel({
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let receivedDoneOrError = false;
+      let needsParagraphBreak = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -336,12 +386,21 @@ export default function AgentPanel({
             if (ev.type === "session" && typeof ev.sessionId === "string") {
               setSessionId(ev.sessionId);
             } else if (ev.type === "token" && typeof ev.delta === "string") {
+              const sepNeeded = needsParagraphBreak;
+              needsParagraphBreak = false;
               setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId ? { ...m, content: m.content + ev.delta } : m
-                )
+                prev.map((m) => {
+                  if (m.id !== assistantId) return m;
+                  const needsSep =
+                    sepNeeded && m.content.trim().length > 0 && !/\n\s*$/.test(m.content);
+                  return {
+                    ...m,
+                    content: `${m.content}${needsSep ? "\n\n" : ""}${ev.delta as string}`,
+                  };
+                })
               );
             } else if (ev.type === "tool_start" && Array.isArray(ev.toolCalls)) {
+              needsParagraphBreak = true;
               const iter = Number(ev.iteration ?? 1);
               const incoming = (
                 ev.toolCalls as Array<{ name: string; arguments: string }>
@@ -377,6 +436,7 @@ export default function AgentPanel({
               onDecisionSync?.(rep);
             } else if (ev.type === "trade_proposal" && ev.trade) {
               const trade = ev.trade as TradeProposal;
+              tradesLoadedRef.current = true;
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantId
@@ -386,20 +446,28 @@ export default function AgentPanel({
               );
               setTrades((prev) => [trade, ...prev.filter((t) => t.id !== trade.id)]);
             } else if (ev.type === "done") {
-              const replyText = typeof ev.reply === "string" ? ev.reply : "";
+              receivedDoneOrError = true;
+              const replyText = stripLeakedToolCalls(
+                typeof ev.reply === "string" ? ev.reply : ""
+              );
               setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId && !m.content && replyText
-                    ? { ...m, content: replyText }
-                    : m
-                )
+                prev.map((m) => {
+                  if (m.id !== assistantId) return m;
+                  const cleanedExisting = stripLeakedToolCalls(m.content);
+                  const nextContent =
+                    replyText && (!cleanedExisting || m.content.includes("<tool_call>"))
+                      ? replyText
+                      : cleanedExisting || replyText;
+                  return { ...m, content: nextContent };
+                })
               );
             } else if (ev.type === "error") {
+              receivedDoneOrError = true;
               const reason = String(ev.reason ?? "Terjadi gangguan pada Agent.");
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantId
-                    ? { ...m, content: m.content || `⚠️ ${reason}` }
+                    ? { ...m, content: stripLeakedToolCalls(m.content) || `⚠️ ${reason}` }
                     : m
                 )
               );
@@ -408,6 +476,21 @@ export default function AgentPanel({
             // ignore partial SSE JSON lines
           }
         }
+      }
+
+      if (!receivedDoneOrError && !controller.signal.aborted) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== assistantId) return m;
+            const cleaned = stripLeakedToolCalls(m.content);
+            const fallbackNote =
+              "⚠️ Koneksi stream terputus sebelum Hermes selesai menjawab. Silakan kirim ulang.";
+            return {
+              ...m,
+              content: cleaned ? `${cleaned}\n\n${fallbackNote}` : fallbackNote,
+            };
+          })
+        );
       }
     } catch (error) {
       const isAbort = error instanceof DOMException && error.name === "AbortError";
@@ -448,6 +531,7 @@ export default function AgentPanel({
       const json = await res.json();
       if (json?.trade) {
         const updated = json.trade as TradeProposal;
+        tradesLoadedRef.current = true;
         setTrades((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
         setMessages((prev) =>
           prev.map((m) => ({
@@ -538,254 +622,226 @@ export default function AgentPanel({
   };
 
   const pendingTrades = trades.filter((t) => t.status === "pending_approval");
+  const isInspectorView =
+    activeView === "memory" ||
+    activeView === "skills" ||
+    activeView === "briefings" ||
+    activeView === "api";
+
+  // Derived Support / Resistance for Active Brief Card
+  const supportLevel =
+    evDecision?.stopLoss ??
+    (livePrice != null && nextEvent?.xau_impact.predicted_pips_p10 != null
+      ? livePrice + nextEvent.xau_impact.predicted_pips_p10 / 10
+      : null);
+  const resistanceLevel =
+    evDecision?.takeProfit ??
+    (livePrice != null && nextEvent?.xau_impact.predicted_pips_p90 != null
+      ? livePrice + nextEvent.xau_impact.predicted_pips_p90 / 10
+      : null);
+
+  const winProbPct =
+    evDecision?.winProbability != null
+      ? evDecision.winProbability <= 1
+        ? evDecision.winProbability * 100
+        : evDecision.winProbability
+      : null;
+
+  const modelPillText =
+    activeView === "signals"
+      ? "EV Engine"
+      : activeView === "tools"
+      ? `${tools.length || agentStatus?.toolsCount || 0} Tools`
+      : agentStatus?.llm.configured
+      ? agentStatus.llm.model.split("/").pop()?.slice(0, 14) || "LLM"
+      : "EV Engine";
 
   return (
-    <div className="h-full flex flex-col bg-[#10141C] text-ex-text">
-      {/* Drawer Header */}
-      <div className="shrink-0 h-12 px-4 border-b border-ex-border/80 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-ex-blue/15 flex items-center justify-center text-ex-blue shrink-0">
-            <Bot className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-[13px] font-semibold tracking-tight text-ex-text truncate">
-                Hermes AI
-              </span>
-              <span
-                title={
-                  agentStatus?.llm.configured
-                    ? `LLM aktif (${agentStatus.llm.model})`
-                    : "LLM Offline — EV Engine aktif"
-                }
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  agentStatus?.llm.configured ? "bg-ex-blue" : "bg-ex-yellow"
-                }`}
-              />
-            </div>
-            <div className="text-[10px] text-ex-muted truncate">
-              {agentStatus?.llm.configured ? agentStatus.llm.model : "EV Engine Mode"} ·{" "}
-              {agentStatus?.derivDemo.configured ? "Demo Siap" : "Demo Off"}
-            </div>
-          </div>
+    <div className="h-full flex flex-col bg-ui-surface text-ui-ink">
+      {/* Header (Aurum Page 01 & 08) */}
+      <div className="shrink-0 h-12 px-4 border-b border-ui-border-subtle flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <Bot className="w-4 h-4 text-ui-ink shrink-0" />
+          <span className="text-[13px] font-semibold tracking-tight text-ui-ink shrink-0">Hermes</span>
+          <span className="rounded-md border border-ui-border bg-ui-elevated px-1.5 py-0.5 text-[10px] font-mono text-ui-ink-secondary truncate min-w-0">
+            {modelPillText}
+          </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => void fetchLatestEv(true)}
             disabled={loadingEv}
-            title="Hitung ulang EV Decision Engine"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-ex-muted hover:text-ex-text hover:bg-white/[0.05] disabled:opacity-40 transition-colors"
+            title="Refresh EV Decision Engine"
+            className="p-1.5 rounded-lg text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover disabled:opacity-40 transition-colors"
           >
-            <RefreshCw className={`w-3 h-3 ${loadingEv ? "animate-spin" : ""}`} />
-            <span>EV</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingEv ? "animate-spin" : ""}`} />
           </button>
           <button
             type="button"
-            onClick={() => {
-              stopStreaming();
-              setSessionId(null);
-              setMessages([]);
-              setActiveView("chat");
-            }}
-            title="Mulai percakapan baru"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-ex-muted hover:text-ex-text hover:bg-white/[0.05] transition-colors"
+            onClick={() => setMenuOpen((v) => !v)}
+            title="Menu Hermes (Memory, Skills, Briefings, API, Chat Baru)"
+            className="p-1.5 rounded-lg text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover transition-colors"
           >
-            <RotateCcw className="w-3 h-3" />
-            <span>Baru</span>
+            <MoreHorizontal className="w-4 h-4" />
           </button>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
               title="Tutup panel (Esc)"
-              className="p-1.5 rounded-md text-ex-muted hover:text-ex-text hover:bg-white/[0.06] transition-colors"
+              className="p-1.5 rounded-lg text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           )}
-        </div>
-      </div>
 
-      {/* Underline Sub-navigation */}
-      <div className="shrink-0 flex items-center gap-4 px-4 border-b border-ex-border/80 bg-[#0D1118] overflow-x-auto dock-scroll">
-        {(
-          [
-            { id: "chat", label: "Chat", icon: MessageSquare },
-            {
-              id: "trades",
-              label:
-                pendingTrades.length > 0
-                  ? `Trades (${pendingTrades.length})`
-                  : `Trades`,
-              icon: Activity,
-            },
-            { id: "memory", label: `Memory`, icon: Brain },
-            { id: "skills", label: "Skills", icon: Sparkles },
-            { id: "tools", label: `Tools`, icon: Wrench },
-            { id: "briefings", label: "Briefings", icon: Bot },
-            { id: "api", label: "API", icon: Plug },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setActiveView(id)}
-            className={`inline-flex items-center gap-1.5 py-2 text-[11px] border-b-2 whitespace-nowrap transition-colors ${
-              activeView === id
-                ? "border-ex-blue text-ex-text font-medium"
-                : "border-transparent text-ex-muted hover:text-ex-text"
-            }`}
-          >
-            <Icon className="w-3 h-3" />
-            <span>{label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Sleek EV Snapshot Strip (visible in Chat view for instant context) */}
-      {activeView === "chat" && (
-        <div className="shrink-0 px-4 py-2 border-b border-ex-border/60 bg-[#0C1016]">
-          {evDecision ? (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`text-[11px] font-semibold tracking-wide ${
-                      evDecision.bias === "BULLISH"
-                        ? "text-ex-blue"
-                        : evDecision.bias === "BEARISH"
-                        ? "text-ex-red"
-                        : "text-ex-yellow"
-                    }`}
-                  >
-                    {evDecision.bias}
-                  </span>
-                  {evDecision.expectedValueR !== null && (
-                    <span
-                      className={`text-[11px] font-medium tabular-nums ${
-                        evDecision.expectedValueR > 0 ? "text-ex-blue" : "text-ex-red"
-                      }`}
-                    >
-                      EV {evDecision.expectedValueR > 0 ? "+" : ""}
-                      {evDecision.expectedValueR.toFixed(2)}R
-                    </span>
-                  )}
-                  <span className="text-[11px] text-ex-muted tabular-nums truncate">
-                    Entry ${evDecision.entryPrice?.toFixed(2) ?? "--"} · R:R{" "}
-                    {evDecision.riskReward?.toFixed(1) ?? "--"}
-                  </span>
-                </div>
+          {menuOpen && (
+            <div className="absolute right-0 top-full mt-1.5 w-44 rounded-xl border border-ui-border bg-ui-elevated shadow-2xl shadow-black/50 p-1.5 z-50 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  stopStreaming();
+                  setSessionId(null);
+                  setMessages([]);
+                  changeView("chat");
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ui-ink hover:bg-ui-hover"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-ui-ink-secondary" />
+                <span>Percakapan Baru</span>
+              </button>
+              <div className="my-1 border-t border-ui-border-subtle" />
+              {[
+                { id: "memory", label: "Memory", icon: Brain },
+                { id: "skills", label: "Skills", icon: Sparkles },
+                { id: "briefings", label: "Briefings", icon: Activity },
+                { id: "api", label: "API Providers", icon: Plug },
+              ].map(({ id, label, icon: Icon }) => (
                 <button
+                  key={id}
                   type="button"
-                  onClick={() => setShowEvPillars((v) => !v)}
-                  className="inline-flex items-center gap-0.5 text-[11px] text-ex-muted hover:text-ex-text shrink-0 transition-colors"
+                  onClick={() => changeView(id as AgentSidebarView)}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover"
                 >
-                  <span>Pilar</span>
-                  {showEvPillars ? (
-                    <ChevronDown className="w-3 h-3" />
-                  ) : (
-                    <ChevronRight className="w-3 h-3" />
-                  )}
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
                 </button>
-              </div>
-
-              {evDecision.eventRiskWarning && (
-                <div className="text-[10px] text-ex-yellow/90 truncate">
-                  ⚠ {evDecision.eventRiskWarning}
-                </div>
-              )}
-
-              {decisionModel?.review && (
-                <div className="rounded-md border border-ex-blue/25 bg-ex-blue/[0.06] px-2 py-1 text-[10px] text-ex-text/90">
-                  <span className="font-semibold text-ex-blue">
-                    {decisionModel.model} ({decisionModel.review.action}):
-                  </span>{" "}
-                  {decisionModel.review.rationale}
-                </div>
-              )}
-
-              {showEvPillars && (
-                <div className="pt-1.5 space-y-1.5 border-t border-ex-border/50">
-                  <div className="text-[10px] text-ex-muted tabular-nums flex gap-3">
-                    <span>SL ${evDecision.stopLoss?.toFixed(2) ?? "--"}</span>
-                    <span>TP ${evDecision.takeProfit?.toFixed(2) ?? "--"}</span>
-                    <span>Conf {evDecision.confidencePct.toFixed(0)}%</span>
-                  </div>
-                  <div className="space-y-1">
-                    {evDecision.components.map((comp) => (
-                      <div
-                        key={comp.name}
-                        className="flex items-center justify-between text-[10px] gap-2"
-                        title={comp.summary}
-                      >
-                        <span className="text-ex-muted truncate">{comp.label}</span>
-                        <span
-                          className={`font-medium tabular-nums shrink-0 ${
-                            !comp.available
-                              ? "text-ex-muted/60"
-                              : comp.score > 0.1
-                              ? "text-ex-blue"
-                              : comp.score < -0.1
-                              ? "text-ex-red"
-                              : "text-ex-text"
-                          }`}
-                        >
-                          {comp.available
-                            ? `${comp.score > 0 ? "+" : ""}${comp.score.toFixed(2)}`
-                            : "N/A"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              ))}
             </div>
-          ) : (
-            <div className="text-[11px] text-ex-muted">Menghitung EV Decision Engine...</div>
           )}
         </div>
-      )}
+      </div>
 
-      {/* Main Content Area */}
-      {activeView === "chat" ? (
+      {/* Primary 3-Tab Segmented Switcher (Chat | Signals | Tools) */}
+      <div className="shrink-0 px-3 pt-2.5 pb-2">
+        {isInspectorView ? (
+          <button
+            type="button"
+            onClick={() => changeView("chat")}
+            className="w-full flex items-center justify-between rounded-lg border border-ui-border bg-ui-canvas px-3 py-1.5 text-xs font-medium text-ui-ink hover:bg-ui-hover transition-colors"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kembali ke Chat</span>
+            </span>
+            <span className="text-[11px] font-mono uppercase text-ui-ink-muted">{activeView}</span>
+          </button>
+        ) : (
+          <div className="grid grid-cols-3 rounded-lg border border-ui-border-subtle bg-ui-canvas p-1 text-xs">
+            {(
+              [
+                { id: "chat", label: "Chat" },
+                { id: "signals", label: "Signals" },
+                {
+                  id: "tools",
+                  label:
+                    pendingTrades.length > 0 ? `Tools (${pendingTrades.length})` : "Tools",
+                },
+              ] as const
+            ).map((t) => {
+              const isSel = activeView === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => changeView(t.id)}
+                  className={`py-1.5 rounded-md font-medium transition-colors ${
+                    isSel
+                      ? "bg-ui-elevated text-ui-ink font-semibold"
+                      : "text-ui-ink-secondary hover:text-ui-ink"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Main Content */}
+      {activeView === "chat" && (
         <div className="flex-1 min-h-0 flex flex-col">
-          {/* Editorial Message Feed */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5 dock-scroll">
-            {messages.length === 0 && (
-              <div className="h-full flex flex-col justify-end pb-2 space-y-5">
-                <div className="space-y-1.5">
-                  <div className="text-sm font-semibold text-ex-text tracking-tight">
-                    Asisten Riset & Eksekusi XAU/USD
-                  </div>
-                  <p className="text-xs text-ex-muted leading-relaxed">
-                    Tanya pergerakan harga, kalender makro, atau ajukan proposal Deriv Demo
-                    berbasis Expected Value.
-                  </p>
-                </div>
+          <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3 space-y-3 dock-scroll">
+            {/* ACTIVE BRIEF Card */}
+            <div className="rounded-xl border border-ui-border bg-ui-canvas/70 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted">
+                  ACTIVE BRIEF · {nextEvent ? nextEvent.event_code.toUpperCase() : "XAU/USD"}
+                </span>
+                {nextEvent?.xau_impact.direction_alignment === "DIVERGENT_PRICED_IN" ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ui-warn">
+                    <span className="w-1.5 h-1.5 rounded-full bg-ui-warn" /> Divergent
+                  </span>
+                ) : evDecision ? (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                      toneText[biasTone(evDecision.bias)]
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-current" /> {evDecision.bias}
+                  </span>
+                ) : null}
+              </div>
 
-                <div className="rounded-xl border border-ex-border/70 bg-[#0C1016] divide-y divide-ex-border/50 overflow-hidden">
-                  {[
-                    "Kenapa XAU/USD bergerak hari ini? Cek berita & teknikal 1H.",
-                    "Jelaskan keputusan EV Engine saat ini beserta titik invalidasinya.",
-                    "Cek jadwal NFP/CPI terdekat dan histori reaksi XAU/USD.",
-                    "Cek setup Deriv Demo ber-EV positif dan ajukan proposal stake $15.",
-                  ].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => void sendMessage(preset)}
-                      className="w-full flex items-center justify-between gap-2.5 px-3 py-2.5 text-left text-xs text-ex-text/85 hover:text-ex-text hover:bg-white/[0.03] transition-colors group"
-                    >
-                      <span className="leading-snug">{preset}</span>
-                      <ArrowUpRight className="w-3.5 h-3.5 text-ex-muted/60 group-hover:text-ex-blue shrink-0 transition-colors" />
-                    </button>
-                  ))}
+              <p className="text-xs text-ui-ink-secondary leading-relaxed">
+                {nextEvent?.xau_impact.alignment_explanation ??
+                  evDecision?.invalidationNote ??
+                  "Pantau level support/resistance dan rilis makro terdekat untuk menjaga rasio risk/reward."}
+              </p>
+
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-ui-border-subtle font-mono tabular-nums">
+                <div>
+                  <div className="text-[10px] font-sans uppercase tracking-wider text-ui-ink-muted">
+                    Support
+                  </div>
+                  <div className="text-sm font-semibold text-ui-bear mt-0.5">
+                    {supportLevel != null ? `$${supportLevel.toFixed(2)}` : "--"}
+                  </div>
                 </div>
+                <div>
+                  <div className="text-[10px] font-sans uppercase tracking-wider text-ui-ink-muted">
+                    Resistance
+                  </div>
+                  <div className="text-sm font-semibold text-ui-bull mt-0.5">
+                    {resistanceLevel != null ? `$${resistanceLevel.toFixed(2)}` : "--"}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {decisionModel?.review && (
+              <div className="rounded-lg border border-ui-border bg-ui-canvas/60 px-3 py-2 text-[11px] text-ui-ink-secondary">
+                <span className="font-semibold text-ui-ink">
+                  {decisionModel.model} ({decisionModel.review.action}):
+                </span>{" "}
+                {decisionModel.review.rationale}
               </div>
             )}
 
+            {/* Chat Messages */}
             {messages.map((msg, msgIdx) => {
               const isLastAssistant =
                 msg.role === "assistant" && msgIdx === messages.length - 1;
@@ -793,17 +849,19 @@ export default function AgentPanel({
               if (msg.role === "user") {
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[86%] rounded-2xl rounded-br-sm bg-[#1B2333] px-3.5 py-2.5 text-[13px] leading-[1.5] text-ex-text whitespace-pre-wrap break-words">
+                    <div className="max-w-[88%] rounded-xl rounded-br-sm border border-ui-border bg-ui-elevated px-3.5 py-2.5 text-xs leading-relaxed text-ui-ink whitespace-pre-wrap break-words">
                       {msg.content}
                     </div>
                   </div>
                 );
               }
 
+              const runningTools = (msg.tools ?? []).filter((t) => t.ok === undefined);
+
               return (
                 <div key={msg.id} className="space-y-2 pr-1">
-                  <div className="flex items-center gap-2 text-[11px] text-ex-muted">
-                    <span className="font-medium text-ex-text/80">Hermes</span>
+                  <div className="flex items-center gap-2 text-[11px] text-ui-ink-muted">
+                    <span className="font-semibold text-ui-ink">Hermes</span>
                     {msg.tools && msg.tools.length > 0 && (
                       <button
                         type="button"
@@ -813,10 +871,20 @@ export default function AgentPanel({
                             [msg.id]: !prev[msg.id],
                           }))
                         }
-                        className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] text-ex-muted hover:text-ex-text transition-colors"
+                        className="inline-flex items-center gap-1 rounded-full border border-ui-border bg-ui-canvas px-2 py-0.5 text-[10px] text-ui-ink-secondary hover:text-ui-ink transition-colors"
                       >
-                        <Wrench className="w-2.5 h-2.5 text-ex-blue" />
-                        <span>{msg.tools.length} tool</span>
+                        <Wrench
+                          className={`w-2.5 h-2.5 ${
+                            runningTools.length > 0
+                              ? "text-ui-warn animate-pulse"
+                              : "text-ui-bull"
+                          }`}
+                        />
+                        <span>
+                          {runningTools.length > 0
+                            ? `${runningTools.length} aktif / ${msg.tools.length} tool`
+                            : `${msg.tools.length} tool`}
+                        </span>
                         {expandedTools[msg.id] ? (
                           <ChevronDown className="w-2.5 h-2.5" />
                         ) : (
@@ -827,89 +895,121 @@ export default function AgentPanel({
                   </div>
 
                   {msg.tools && msg.tools.length > 0 && expandedTools[msg.id] && (
-                    <div className="space-y-1 rounded-lg bg-[#0B0E14] px-3 py-2 border border-ex-border/60">
+                    <div className="space-y-1 rounded-lg bg-ui-canvas px-3 py-2 border border-ui-border">
                       {msg.tools.map((t, idx) => (
                         <div
                           key={`${t.name}_${idx}`}
-                          className="text-[10px] font-mono text-ex-muted break-all"
+                          className="text-[10px] font-mono text-ui-ink-secondary break-all"
                         >
-                          <span className={t.ok === false ? "text-ex-red" : "text-ex-blue"}>
+                          <span
+                            className={
+                              t.ok === undefined
+                                ? "text-ui-warn"
+                                : t.ok === false
+                                ? "text-ui-bear"
+                                : "text-ui-bull"
+                            }
+                          >
                             #{t.iteration} {t.name}
+                            {t.ok === undefined ? " …" : t.ok === false ? " (error)" : ""}
                           </span>{" "}
-                          <span className="opacity-70">{t.arguments}</span>
+                          <span className="opacity-75">{t.arguments}</span>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  {msg.content ? (
-                    <div className="text-[13px] leading-[1.6] text-ex-text/95 whitespace-pre-wrap break-words">
-                      {msg.content}
-                    </div>
-                  ) : isLastAssistant && isStreaming ? (
-                    <div className="flex items-center gap-1.5 py-1 text-xs text-ex-muted">
-                      <span className="w-1.5 h-1.5 rounded-full bg-ex-blue animate-pulse" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-ex-blue/70 animate-pulse delay-150" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-ex-blue/40 animate-pulse delay-300" />
-                      <span className="ml-1 text-[11px]">Menganalisis data market...</span>
-                    </div>
-                  ) : null}
+                  {msg.content && <MarkdownContent content={msg.content} />}
 
-                  {msg.proposedTrades &&
-                    msg.proposedTrades.map((trade) => (
-                      <div
-                        key={trade.id}
-                        className="mt-2 rounded-xl border border-ex-yellow/35 bg-ex-yellow/[0.06] p-3 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-ex-text">
-                            Proposal Demo · {trade.contractType}
-                          </span>
-                          <Badge tone={tradeStatusTone(trade.status)}>{trade.status}</Badge>
-                        </div>
-                        <div className="text-[11px] text-ex-muted tabular-nums">
-                          Stake ${trade.stakeUsd} · x{trade.multiplier} · Spot{" "}
-                          {trade.entrySpot?.toFixed(2) ?? "--"} · SL ${trade.stopLossUsd ?? "--"} ·
-                          TP ${trade.takeProfitUsd ?? "--"}
-                        </div>
-                        {trade.status === "pending_approval" && (
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                            <button
-                              type="button"
-                              disabled={tradeBusyId === trade.id}
-                              onClick={() => void handleTradeAction(trade.id, "approve")}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-ex-blue px-3 py-1.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Setujui & Eksekusi (Demo)
-                            </button>
-                            <button
-                              type="button"
-                              disabled={tradeBusyId === trade.id}
-                              onClick={() => void handleTradeAction(trade.id, "reject")}
-                              className="inline-flex items-center gap-1 rounded-lg border border-ex-border px-2.5 py-1.5 text-[11px] text-ex-muted hover:text-ex-red disabled:opacity-50"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              Batalkan
-                            </button>
-                          </div>
-                        )}
+                  {isLastAssistant && isStreaming && (runningTools.length > 0 || !msg.content) && (
+                    <div className="flex items-center gap-1.5 py-1 text-xs text-ui-ink-secondary">
+                      <span className="w-1.5 h-1.5 rounded-full bg-ui-bull animate-pulse shrink-0" />
+                      <span className="truncate font-mono text-[11px]">
+                        {runningTools.length > 0
+                          ? `Menjalankan tool: ${runningTools.map((t) => t.name).join(", ")}...`
+                          : "Menganalisis data market..."}
+                      </span>
+                    </div>
+                  )}
+
+                  {msg.proposedTrades?.map((trade) => (
+                    <div
+                      key={trade.id}
+                      className="mt-2 rounded-xl border border-ui-warn-border bg-ui-warn-bg/40 p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-ui-ink">
+                          Demo Proposal · {trade.contractType}
+                        </span>
+                        <Badge tone={tradeStatusTone(trade.status)}>{trade.status}</Badge>
                       </div>
-                    ))}
+                      <div className="text-[11px] font-mono text-ui-ink-secondary tabular-nums">
+                        Stake ${trade.stakeUsd} · x{trade.multiplier} · Spot{" "}
+                        {trade.entrySpot?.toFixed(2) ?? "--"} · SL ${trade.stopLossUsd ?? "--"} ·
+                        TP ${trade.takeProfitUsd ?? "--"}
+                      </div>
+                      {trade.status === "pending_approval" && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={tradeBusyId === trade.id}
+                            onClick={() => void handleTradeAction(trade.id, "approve")}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-ui-bull px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approve Demo
+                          </button>
+                          <button
+                            type="button"
+                            disabled={tradeBusyId === trade.id}
+                            onClick={() => void handleTradeAction(trade.id, "reject")}
+                            className="inline-flex items-center gap-1 rounded-lg border border-ui-border px-2.5 py-1.5 text-[11px] text-ui-ink-secondary hover:text-ui-bear disabled:opacity-50"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               );
             })}
+
+            {/* Suggested Prompts when empty */}
+            {messages.length === 0 && (
+              <div className="space-y-1.5 pt-2">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted">
+                  SUGGESTED
+                </div>
+                {[
+                  "Bandingkan reaksi emas FOMC vs CPI terakhir.",
+                  "Jelaskan keputusan EV Engine saat ini beserta titik invalidasinya.",
+                  "Ringkas pendorong utama saliency model event terdekat.",
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => void sendMessage(preset)}
+                    className="w-full flex items-center justify-between gap-2.5 rounded-lg border border-ui-border bg-ui-canvas/60 hover:bg-ui-hover px-3 py-2 text-left text-xs text-ui-ink-secondary hover:text-ui-ink transition-colors group"
+                  >
+                    <span className="leading-snug truncate">{preset}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-ui-ink-muted group-hover:text-ui-ink shrink-0" />
+                  </button>
+                ))}
+              </div>
+            )}
             <div ref={chatEndRef} />
           </div>
 
-          {/* Floating Unified Composer */}
+          {/* Bottom Composer (Aurum Page 01) */}
           <div className="shrink-0 px-3 pt-1 pb-3">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void sendMessage();
               }}
-              className="rounded-2xl border border-ex-border/90 bg-[#0B0E14] shadow-[0_6px_24px_rgba(0,0,0,0.35)] focus-within:border-ex-blue/60 focus-within:bg-[#0D121B] transition-colors"
+              className="rounded-xl border border-ui-border bg-ui-canvas focus-within:border-ui-ink-secondary transition-colors"
             >
               <textarea
                 ref={textareaRef}
@@ -924,81 +1024,292 @@ export default function AgentPanel({
                 }}
                 placeholder={
                   chatMode === "auto_trade"
-                    ? "Minta analisis & proposal Deriv Demo..."
-                    : "Tanyakan apa saja soal XAU/USD..."
+                    ? "Ask Hermes for EV & Deriv Demo proposal..."
+                    : "Ask Hermes about levels, events, or risk..."
                 }
-                className="w-full resize-none bg-transparent border-0 px-3.5 pt-3 pb-1.5 text-[13px] leading-[1.45] text-ex-text placeholder:text-ex-muted/70 focus:outline-none max-h-[140px] dock-scroll"
+                className="w-full resize-none bg-transparent border-0 px-3 pt-2.5 pb-1 text-xs leading-[1.45] text-ui-ink placeholder:text-ui-ink-muted focus:outline-none max-h-[120px] dock-scroll"
               />
 
               <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
-                <div className="inline-flex items-center rounded-lg bg-[#141A24] p-0.5 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded bg-ui-elevated px-2 py-0.5 text-[10px] font-mono text-ui-ink-secondary">
+                    {activeContextLabel ?? "XAU · 1h"}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setChatMode("qa")}
-                    className={`px-2 py-0.5 rounded-md transition-colors ${
-                      chatMode === "qa"
-                        ? "bg-white/[0.09] text-ex-text font-medium"
-                        : "text-ex-muted hover:text-ex-text"
-                    }`}
-                  >
-                    Tanya Market
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChatMode("auto_trade")}
-                    className={`px-2 py-0.5 rounded-md transition-colors ${
+                    onClick={() =>
+                      setChatMode((m) => (m === "qa" ? "auto_trade" : "qa"))
+                    }
+                    className={`rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
                       chatMode === "auto_trade"
-                        ? "bg-ex-yellow/20 text-ex-yellow font-medium"
-                        : "text-ex-muted hover:text-ex-text"
+                        ? "bg-ui-warn-bg border border-ui-warn-border text-ui-warn"
+                        : "text-ui-ink-muted hover:text-ui-ink"
                     }`}
                   >
-                    Auto-Trade
+                    {chatMode === "auto_trade" ? "Auto-Trade" : "Q&A"}
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="hidden sm:inline text-[10px] text-ex-muted/60">
-                    Shift+↵ baris
-                  </span>
-                  {isStreaming ? (
-                    <button
-                      type="button"
-                      onClick={stopStreaming}
-                      title="Hentikan respons"
-                      className="w-7 h-7 rounded-lg bg-white/[0.1] hover:bg-ex-red/20 text-ex-text hover:text-ex-red flex items-center justify-center transition-colors"
-                    >
-                      <Square className="w-3 h-3 fill-current" />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={!inputText.trim()}
-                      title="Kirim pesan (Enter)"
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all ${
-                        inputText.trim()
-                          ? "bg-ex-blue text-white hover:opacity-90"
-                          : "bg-white/[0.06] text-ex-muted/50 cursor-not-allowed"
-                      }`}
-                    >
-                      <ArrowUp className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={stopStreaming}
+                    title="Stop response"
+                    className="w-7 h-7 rounded-lg bg-ui-elevated hover:bg-ui-bear-bg text-ui-ink hover:text-ui-bear flex items-center justify-center transition-colors"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!inputText.trim()}
+                    title="Send message (Enter)"
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center transition-opacity ${
+                      inputText.trim()
+                        ? "bg-ui-accent-bg text-ui-accent-ink hover:opacity-90"
+                        : "bg-ui-elevated text-ui-ink-muted cursor-not-allowed"
+                    }`}
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </form>
-            <div className="mt-1.5 px-1 flex items-center gap-1.5 text-[10px] text-ex-muted/75">
-              <ShieldAlert className="w-3 h-3 shrink-0 text-ex-yellow/80" />
-              <span>Riset kuantitatif & akun Demo Deriv · Wajib konfirmasi 1-klik</span>
-            </div>
           </div>
         </div>
-      ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 dock-scroll">
-          {activeView === "trades" && (
-            <Section
-              label="Eksekusi Deriv Demo (frxXAUUSD)"
-              first
-              aside={
+      )}
+
+      {/* SIGNALS VIEW (Aurum Page 08 Frame A) */}
+      {activeView === "signals" && (
+        <div className="flex-1 min-h-0 flex flex-col justify-between p-3 overflow-y-auto dock-scroll space-y-3">
+          <div className="space-y-3">
+            {evDecision ? (
+              <>
+                <div
+                  className={`rounded-xl border p-3.5 space-y-2.5 ${
+                    evDecision.bias === "WAIT" || evDecision.eventRiskWarning
+                      ? "border-ui-warn-border bg-ui-warn-bg/40"
+                      : evDecision.bias === "BULLISH"
+                      ? "border-ui-bull-border bg-ui-bull-bg/30"
+                      : "border-ui-bear-border bg-ui-bear-bg/30"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-warn">
+                      EV DECISION VERDICT
+                    </span>
+                    <Badge tone={biasTone(evDecision.bias)}>
+                      {evDecision.bias}
+                      {evDecision.eventRiskWarning
+                        ? " · LOCKOUT"
+                        : evDecision.bias === "WAIT" &&
+                          evDecision.invalidationNote.toLowerCase().includes("sideways")
+                        ? " · SIDEWAYS"
+                        : ""}
+                    </Badge>
+                  </div>
+
+                  <div className="text-xs font-semibold text-ui-ink leading-snug">
+                    {evDecision.eventRiskWarning ?? evDecision.invalidationNote}
+                  </div>
+
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(58px,1fr))] gap-2 pt-1 font-mono tabular-nums">
+                    <div>
+                      <div className="text-[9px] font-sans uppercase text-ui-ink-muted">Score</div>
+                      <div className="text-xs font-semibold text-ui-ink mt-0.5">
+                        {evDecision.compositeScore >= 0 ? "+" : ""}
+                        {evDecision.compositeScore.toFixed(2)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-sans uppercase text-ui-ink-muted">Win Prob</div>
+                      <div className="text-xs font-semibold text-ui-bull mt-0.5">
+                        {winProbPct != null ? `${winProbPct.toFixed(1)}%` : "--"}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-sans uppercase text-ui-ink-muted">EV (R)</div>
+                      <div
+                        className={`text-xs font-semibold mt-0.5 ${
+                          (evDecision.expectedValueR ?? 0) >= 0
+                            ? "text-ui-bull"
+                            : "text-ui-bear"
+                        }`}
+                      >
+                        {evDecision.expectedValueR != null
+                          ? `${evDecision.expectedValueR >= 0 ? "+" : ""}${evDecision.expectedValueR.toFixed(2)}R`
+                          : "--"}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-sans uppercase text-ui-ink-muted">R:R</div>
+                      <div className="text-xs font-semibold text-ui-ink mt-0.5">
+                        {evDecision.riskReward != null
+                          ? `1:${evDecision.riskReward.toFixed(1)}`
+                          : "--"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Derived Trade Levels */}
+                <div className="rounded-xl border border-ui-border bg-ui-canvas/60 p-3.5 space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted">
+                    DERIVED TRADE LEVELS (1H ATR)
+                  </div>
+                  <div className="space-y-1.5 text-xs font-mono tabular-nums">
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans text-ui-ink-secondary">
+                        Take Profit{" "}
+                        {evDecision.takeProfitPips != null
+                          ? `(+${Math.round(evDecision.takeProfitPips)}p)`
+                          : ""}
+                      </span>
+                      <span className="font-semibold text-ui-bull">
+                        {evDecision.takeProfit != null
+                          ? `$${evDecision.takeProfit.toFixed(2)}`
+                          : "--"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans font-medium text-ui-ink">Reference Entry</span>
+                      <span className="font-semibold text-ui-ink">
+                        {evDecision.entryPrice != null
+                          ? `$${evDecision.entryPrice.toFixed(2)}`
+                          : "--"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans text-ui-ink-secondary">
+                        Stop Loss{" "}
+                        {evDecision.stopLossPips != null
+                          ? `(-${Math.round(evDecision.stopLossPips)}p)`
+                          : ""}
+                      </span>
+                      <span className="font-semibold text-ui-bear">
+                        {evDecision.stopLoss != null
+                          ? `$${evDecision.stopLoss.toFixed(2)}`
+                          : "--"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4 Weighted Signal Components */}
+                <div className="rounded-xl border border-ui-border bg-ui-canvas/60 p-3.5 space-y-2.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted">
+                    {evDecision.components.length} WEIGHTED SIGNAL COMPONENTS
+                  </div>
+                  <div className="space-y-2.5">
+                    {evDecision.components.map((comp) => {
+                      const pct = Math.min(100, Math.max(8, Math.abs(comp.score) * 100));
+                      const barTone =
+                        !comp.available
+                          ? "bg-ui-ink-muted/40"
+                          : comp.score > 0.1
+                          ? "bg-ui-bull"
+                          : comp.score < -0.1
+                          ? "bg-ui-bear"
+                          : "bg-ui-warn";
+                      return (
+                        <div key={comp.name} title={comp.summary} className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-ui-ink-secondary truncate">
+                              {comp.label} ({Math.round(comp.weight * 100)}%)
+                            </span>
+                            <span
+                              className={`font-mono font-semibold tabular-nums shrink-0 ${
+                                !comp.available
+                                  ? "text-ui-ink-muted"
+                                  : comp.score > 0.1
+                                  ? "text-ui-bull"
+                                  : comp.score < -0.1
+                                  ? "text-ui-bear"
+                                  : "text-ui-warn"
+                              }`}
+                            >
+                              {comp.available
+                                ? `${comp.score >= 0 ? "+" : ""}${comp.score.toFixed(2)}`
+                                : "N/A"}
+                            </span>
+                          </div>
+                          <div className="h-1 w-full rounded-full bg-ui-elevated overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${barTone}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <EmptyNote>Menghitung EV Decision Engine...</EmptyNote>
+            )}
+          </div>
+
+          <ActionButton
+            onClick={() => void fetchLatestEv(true)}
+            disabled={loadingEv}
+            className="w-full py-2"
+          >
+            {loadingEv ? "Evaluating..." : "Evaluate New EV Decision"}
+          </ActionButton>
+        </div>
+      )}
+
+      {/* TOOLS VIEW (Aurum Page 08 Frame B) */}
+      {activeView === "tools" && (
+        <div className="flex-1 min-h-0 flex flex-col justify-between p-3 overflow-y-auto dock-scroll space-y-3">
+          <div className="space-y-2">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted">
+              AGENT TOOL REGISTRY
+            </div>
+            {tools.length === 0 ? (
+              <EmptyNote>Memuat daftar tools Hermes AI...</EmptyNote>
+            ) : (
+              tools.map((t) => {
+                const isGuarded = t.mode === "propose_trade";
+                return (
+                  <div
+                    key={t.name}
+                    title={t.description}
+                    className="rounded-lg border border-ui-border-subtle bg-ui-canvas/60 px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <span className="font-mono text-xs font-medium text-ui-ink truncate">
+                      {t.name}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 ${
+                        isGuarded ? "text-ui-warn" : "text-ui-bull"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isGuarded ? "bg-ui-warn" : "bg-ui-bull"
+                        }`}
+                      />
+                      <span>{isGuarded ? "Guarded" : "Ready"}</span>
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-ui-border-subtle">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted">
+                DERIV DEMO EXECUTIONS
+              </span>
+              <div className="flex items-center gap-1.5">
+                {onOpenTradeHistory && (
+                  <ActionButton onClick={onOpenTradeHistory}>
+                    History ({trades.length})
+                  </ActionButton>
+                )}
                 <ActionButton
                   onClick={() =>
                     void fetch("/api/agent/trades/sync", { method: "POST" }).then(() =>
@@ -1008,72 +1319,86 @@ export default function AgentPanel({
                 >
                   Sync PnL
                 </ActionButton>
-              }
-            >
-              {trades.length === 0 ? (
-                <EmptyNote>Belum ada proposal atau eksekusi Demo trade.</EmptyNote>
-              ) : (
-                trades.map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded border border-ex-border bg-ex-bg/70 p-2.5 space-y-1.5 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">
-                        {t.contractType} · ${t.stakeUsd} (x{t.multiplier})
+              </div>
+            </div>
+
+            {trades.length === 0 ? (
+              <div className="rounded-xl border border-ui-border bg-ui-canvas/60 p-3 text-xs text-ui-ink-secondary">
+                Belum ada proposal Deriv Demo aktif. Gunakan mode Auto-Trade di tab Chat untuk mengajukan proposal baru.
+              </div>
+            ) : (
+              trades.slice(0, 8).map((t) => (
+                <div
+                  key={t.id}
+                  className="rounded-xl border border-ui-border bg-ui-canvas/70 p-3 space-y-2 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ui-ink">
+                      {t.contractType} · ${t.stakeUsd} (x{t.multiplier})
+                    </span>
+                    <Badge tone={tradeStatusTone(t.status)}>{t.status}</Badge>
+                  </div>
+                  <div className="text-[11px] font-mono text-ui-ink-secondary tabular-nums space-y-0.5">
+                    <div className="flex justify-between">
+                      <span>Entry / SL / TP</span>
+                      <span className="text-ui-ink">
+                        {t.entrySpot?.toFixed(1) ?? "--"} / ${t.stopLossUsd ?? "--"} / $
+                        {t.takeProfitUsd ?? "--"}
                       </span>
-                      <Badge tone={tradeStatusTone(t.status)}>{t.status}</Badge>
                     </div>
-                    <div className="text-[11px] text-ex-muted tabular-nums">
-                      {t.derivAccountId ?? "Demo"} · Spot {t.entrySpot?.toFixed(2) ?? "--"} · EV{" "}
-                      {t.expectedValueR?.toFixed(2) ?? "--"}R
-                      {t.pnlUsd !== null && (
-                        <span
-                          className={`ml-2 font-semibold ${
-                            t.pnlUsd >= 0 ? "text-ex-blue" : "text-ex-red"
-                          }`}
-                        >
-                          PnL {t.pnlUsd >= 0 ? "+" : ""}${t.pnlUsd.toFixed(2)}
+                    {t.pnlUsd !== null && (
+                      <div className="flex justify-between">
+                        <span>PnL</span>
+                        <span className={t.pnlUsd >= 0 ? "text-ui-bull" : "text-ui-bear"}>
+                          {t.pnlUsd >= 0 ? "+" : ""}${t.pnlUsd.toFixed(2)}
                         </span>
-                      )}
-                    </div>
-                    {t.status === "pending_approval" && (
-                      <div className="flex gap-2 pt-1">
-                        <ActionButton
-                          onClick={() => void handleTradeAction(t.id, "approve")}
-                          disabled={tradeBusyId === t.id}
-                        >
-                          Setujui Demo
-                        </ActionButton>
-                        <ActionButton
-                          onClick={() => void handleTradeAction(t.id, "reject")}
-                          disabled={tradeBusyId === t.id}
-                        >
-                          Batalkan
-                        </ActionButton>
-                      </div>
-                    )}
-                    {t.status === "open" && (
-                      <div className="pt-1">
-                        <ActionButton
-                          onClick={() => void handleTradeAction(t.id, "close")}
-                          disabled={tradeBusyId === t.id}
-                        >
-                          Tutup Kontrak
-                        </ActionButton>
                       </div>
                     )}
                   </div>
-                ))
-              )}
-            </Section>
-          )}
+                  {t.status === "pending_approval" && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={tradeBusyId === t.id}
+                        onClick={() => void handleTradeAction(t.id, "approve")}
+                        className="rounded-lg bg-ui-bull py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                      >
+                        Approve Demo
+                      </button>
+                      <button
+                        type="button"
+                        disabled={tradeBusyId === t.id}
+                        onClick={() => void handleTradeAction(t.id, "reject")}
+                        className="rounded-lg border border-ui-border bg-ui-elevated py-1.5 text-xs font-medium text-ui-bear hover:bg-ui-hover disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                  {t.status === "open" && (
+                    <ActionButton
+                      onClick={() => void handleTradeAction(t.id, "close")}
+                      disabled={tradeBusyId === t.id}
+                      className="w-full"
+                    >
+                      Tutup Kontrak
+                    </ActionButton>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
+      {/* OVERFLOW INSPECTOR VIEWS (Memory, Skills, Briefings, API) */}
+      {isInspectorView && (
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 dock-scroll">
           {activeView === "memory" && (
             <div className="space-y-3">
               <form
                 onSubmit={handleSaveMemory}
-                className="space-y-2 rounded border border-ex-border p-2.5 bg-ex-bg/70"
+                className="space-y-2 rounded-xl border border-ui-border p-2.5 bg-ui-canvas/70"
               >
                 <div className="flex gap-1.5">
                   <select
@@ -1081,7 +1406,7 @@ export default function AgentPanel({
                     onChange={(e) =>
                       setMemScope(e.target.value as AgentMemoryItem["scope"])
                     }
-                    className="bg-ex-surface border border-ex-border rounded px-2 py-1 text-[11px] text-ex-text"
+                    className="bg-ui-surface border border-ui-border rounded-lg px-2 py-1 text-[11px] text-ui-ink"
                   >
                     <option value="user_pref">user_pref</option>
                     <option value="market_regime">market_regime</option>
@@ -1093,7 +1418,7 @@ export default function AgentPanel({
                     value={memKey}
                     onChange={(e) => setMemKey(e.target.value)}
                     placeholder="key (mis. max_stake)"
-                    className="flex-1 min-w-0 bg-ex-surface border border-ex-border rounded px-2 py-1 text-[11px] text-ex-text"
+                    className="flex-1 min-w-0 bg-ui-surface border border-ui-border rounded-lg px-2 py-1 text-[11px] text-ui-ink"
                   />
                 </div>
                 <div className="flex gap-1.5">
@@ -1102,11 +1427,11 @@ export default function AgentPanel({
                     value={memContent}
                     onChange={(e) => setMemContent(e.target.value)}
                     placeholder="Isi memori persisten..."
-                    className="flex-1 min-w-0 bg-ex-surface border border-ex-border rounded px-2 py-1 text-[11px] text-ex-text"
+                    className="flex-1 min-w-0 bg-ui-surface border border-ui-border rounded-lg px-2 py-1 text-[11px] text-ui-ink"
                   />
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1 rounded bg-ex-blue px-2.5 py-1 text-[11px] text-white shrink-0"
+                    className="inline-flex items-center gap-1 rounded-lg bg-ui-accent-bg px-2.5 py-1 text-[11px] font-semibold text-ui-accent-ink shrink-0"
                   >
                     <Plus className="w-3 h-3" />
                     Simpan
@@ -1120,22 +1445,22 @@ export default function AgentPanel({
                 memories.map((m) => (
                   <div
                     key={m.id}
-                    className="rounded border border-ex-border bg-ex-bg/70 p-2 text-xs flex items-start justify-between gap-2"
+                    className="rounded-lg border border-ui-border bg-ui-canvas/70 p-2.5 text-xs flex items-start justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 mb-0.5">
                         <Badge tone="muted">{m.scope}</Badge>
-                        <span className="font-mono text-[11px] text-ex-text truncate">
+                        <span className="font-mono text-[11px] text-ui-ink truncate">
                           {m.key}
                         </span>
                       </div>
-                      <p className="text-[11px] text-ex-muted break-words">{m.content}</p>
+                      <p className="text-[11px] text-ui-ink-secondary break-words">{m.content}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleDeleteMemory(m.id)}
                       title="Hapus memori"
-                      className="text-ex-muted hover:text-ex-red p-1 shrink-0"
+                      className="text-ui-ink-muted hover:text-ui-bear p-1 shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1150,150 +1475,117 @@ export default function AgentPanel({
               {skills.map((s) => (
                 <div
                   key={s.name}
-                  className="rounded border border-ex-border bg-ex-bg/70 p-2.5 text-xs space-y-1"
+                  className="rounded-lg border border-ui-border bg-ui-canvas/70 p-2.5 text-xs space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-ex-blue truncate">
+                    <span className="font-mono font-semibold text-ui-bull truncate">
                       {s.name}
                     </span>
                     <ActionButton onClick={() => void handleOpenSkill(s.name)}>
                       Playbook
                     </ActionButton>
                   </div>
-                  <p className="text-[11px] text-ex-muted">{s.description}</p>
+                  <p className="text-[11px] text-ui-ink-secondary">{s.description}</p>
                 </div>
               ))}
               {selectedSkillBody && (
-                <div className="rounded border border-ex-blue/30 bg-ex-bg p-2.5 text-[11px] whitespace-pre-wrap text-ex-text/90">
-                  <div className="flex items-center justify-between mb-1.5 font-semibold text-ex-blue">
+                <div className="rounded-lg border border-ui-bull-border bg-ui-canvas p-2.5 text-[11px] text-ui-ink space-y-1.5">
+                  <div className="flex items-center justify-between font-semibold text-ui-bull">
                     <span>SKILL: {selectedSkillBody.name}</span>
                     <button
                       type="button"
                       onClick={() => setSelectedSkillBody(null)}
-                      className="text-ex-muted hover:text-ex-text"
+                      className="text-ui-ink-secondary hover:text-ui-ink"
                     >
                       Tutup
                     </button>
                   </div>
-                  {selectedSkillBody.content}
+                  <MarkdownContent content={selectedSkillBody.content} />
                 </div>
               )}
             </div>
           )}
 
-          {activeView === "tools" && (
-            <div className="space-y-1.5">
-              {tools.map((t) => (
-                <div
-                  key={t.name}
-                  className="rounded border border-ex-border bg-ex-bg/70 p-2 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] text-ex-text font-medium truncate">
-                      {t.name}
-                    </span>
-                    <Badge tone={t.mode === "propose_trade" ? "yellow" : "muted"}>
-                      {t.category}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-ex-muted mt-0.5">{t.description}</p>
-                </div>
-              ))}
-            </div>
-          )}
-
           {activeView === "briefings" && (
-            <Section
-              label="Auto-Briefing & Log EV"
-              first
-              aside={
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-ui-ink">Auto-Briefing &amp; EV Log</span>
                 <ActionButton onClick={() => void handleGenerateBriefing()}>
                   Buat Briefing
                 </ActionButton>
-              }
-            >
+              </div>
               {briefings.length === 0 ? (
                 <EmptyNote>Belum ada log briefing Agent.</EmptyNote>
               ) : (
                 briefings.map((b) => (
                   <div
                     key={b.id}
-                    className="rounded border border-ex-border bg-ex-bg/70 p-2.5 text-xs space-y-1"
+                    className="rounded-lg border border-ui-border bg-ui-canvas/70 p-2.5 text-xs space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <Badge tone={biasTone(b.bias)}>{b.bias}</Badge>
                         <Badge tone="muted">{b.triggerSource}</Badge>
                       </div>
-                      <span className={`text-[11px] tabular-nums ${toneText.muted}`}>
+                      <span className="text-[11px] font-mono tabular-nums text-ui-ink-muted">
                         {formatUtcShort(b.createdAt)}
                       </span>
                     </div>
-                    <div className="text-[11px] text-ex-muted tabular-nums">
+                    <div className="text-[11px] font-mono text-ui-ink-secondary tabular-nums">
                       Entry {b.entryPrice?.toFixed(2) ?? "--"} · EV{" "}
                       {b.expectedValueR ?? "--"}R · Conf {b.confidencePct ?? "--"}%
                     </div>
-                    {b.llmNarrative && (
-                      <p className="text-[11px] text-ex-text/90 leading-relaxed">
-                        {b.llmNarrative}
-                      </p>
-                    )}
+                    {b.llmNarrative && <MarkdownContent content={b.llmNarrative} />}
                   </div>
                 ))
               )}
-            </Section>
+            </div>
           )}
 
           {activeView === "api" && (
-            <Section label="API Provider Chat & Decision Model" first>
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold text-ui-ink">API Providers</div>
               {agentStatus?.providers ? (
                 Object.values(agentStatus.providers).map((prov) => {
                   const testState = providerTests[prov.role];
                   return (
                     <div
                       key={prov.role}
-                      className="rounded-lg border border-ex-border bg-ex-bg/75 p-2.5 space-y-1.5 text-xs"
+                      className="rounded-xl border border-ui-border bg-ui-canvas/75 p-2.5 space-y-1.5 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-ex-text">{prov.label}</span>
+                        <span className="font-semibold text-ui-ink">{prov.label}</span>
                         <Badge tone={prov.configured ? "blue" : "yellow"}>
                           {prov.configured ? "Aktif" : "Belum Diset"}
                         </Badge>
                       </div>
-                      <div className="text-[11px] text-ex-muted break-all">
-                        Model: <span className="text-ex-text">{prov.model}</span>
+                      <div className="text-[11px] text-ui-ink-secondary break-all">
+                        Model: <span className="text-ui-ink">{prov.model}</span>
                       </div>
-                      <div className="text-[10px] font-mono text-ex-muted break-all">
-                        API: {prov.endpoint}
-                      </div>
-                      <div className="text-[10px] font-mono text-ex-muted break-all">
-                        Upstream: {prov.baseUrl}
+                      <div className="text-[10px] font-mono text-ui-ink-muted break-all">
+                        {prov.baseUrl}
                         {prov.keyMasked ? ` · Key ${prov.keyMasked}` : ""}
-                      </div>
-                      <div className="text-[10px] text-ex-muted">
-                        Env: {prov.requiredEnv.join(" · ")}
                       </div>
                       <div className="flex items-center justify-between gap-2 pt-1">
                         <ActionButton
                           onClick={() => void handleTestProvider(prov.role)}
                           disabled={testState?.testing}
                         >
-                          {testState?.testing ? "Menguji..." : "Tes Koneksi"}
+                          {testState?.testing ? "Testing..." : "Test Connection"}
                         </ActionButton>
                         {testState && !testState.testing && (
                           <span
                             className={`text-[10px] truncate ${
                               testState.status === "ok"
-                                ? "text-ex-blue"
+                                ? "text-ui-bull"
                                 : testState.status === "unavailable"
-                                ? "text-ex-yellow"
-                                : "text-ex-red"
+                                ? "text-ui-warn"
+                                : "text-ui-bear"
                             }`}
                             title={testState.reason}
                           >
                             {testState.status.toUpperCase()}
                             {testState.latencyMs !== undefined ? ` (${testState.latencyMs}ms)` : ""}
-                            {testState.reason ? ` — ${testState.reason}` : ""}
                           </span>
                         )}
                       </div>
@@ -1303,18 +1595,16 @@ export default function AgentPanel({
               ) : (
                 <EmptyNote>Memuat konfigurasi provider...</EmptyNote>
               )}
-            </Section>
+            </div>
           )}
         </div>
       )}
 
-      {/* Compact Non-Advisory Footer for non-chat inspector views */}
+      {/* Non-chat safety footer */}
       {activeView !== "chat" && (
-        <div className="shrink-0 px-3 py-1.5 border-t border-ex-border bg-ex-bg/50 text-[10px] text-ex-muted leading-tight flex items-center gap-1.5">
-          <ShieldAlert className="w-3 h-3 shrink-0 text-ex-yellow" />
-          <span>
-            Riset kuantitatif & akun Demo Deriv (is_virtual=1). Wajib konfirmasi 1-klik.
-          </span>
+        <div className="shrink-0 px-3 py-1.5 border-t border-ui-border-subtle bg-ui-canvas/50 text-[10px] text-ui-ink-muted leading-tight flex items-center gap-1.5">
+          <ShieldAlert className="w-3 h-3 shrink-0 text-ui-warn" />
+          <span>Riset kuantitatif &amp; akun Demo Deriv (is_virtual=1). Wajib konfirmasi 1-klik.</span>
         </div>
       )}
     </div>

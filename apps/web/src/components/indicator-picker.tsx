@@ -53,17 +53,17 @@ export function IndicatorPicker({ value, onChange }: IndicatorPickerProps) {
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title="Pilih indikator teknikal"
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+        title="Pilih indikator teknikal (MA20, Bollinger Bands)"
+        className={`inline-flex items-center gap-1.5 h-7 px-2 text-xs font-medium rounded-lg border transition-colors ${
           open || activeCount > 0
-            ? "bg-ex-panel text-ex-text border border-ex-border"
-            : "text-ex-muted hover:text-ex-text hover:bg-ex-panel/60 border border-transparent"
+            ? "bg-ui-elevated text-ui-ink border-ui-border"
+            : "bg-ui-canvas/60 text-ui-ink-secondary border-ui-border-subtle hover:text-ui-ink hover:bg-ui-hover"
         }`}
       >
-        <SlidersHorizontal className="w-3.5 h-3.5 text-ex-muted" strokeWidth={1.75} />
-        <span>Indikator</span>
+        <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+        <span className="hidden xl:inline">Indikator</span>
         {activeCount > 0 && (
-          <span className="px-1.5 py-0.2 rounded bg-ex-blue/20 text-ex-blue text-[11px] font-semibold tabular-nums leading-tight">
+          <span className="px-1.5 rounded bg-ui-bull-bg border border-ui-bull-border text-ui-bull text-[10px] font-semibold font-mono tabular-nums leading-tight">
             {activeCount}
           </span>
         )}
@@ -73,10 +73,10 @@ export function IndicatorPicker({ value, onChange }: IndicatorPickerProps) {
         <div
           role="dialog"
           aria-label="Pemilih Indikator Teknikal"
-          className="absolute left-0 top-full mt-2 w-72 rounded-lg bg-ex-surface border border-ex-border shadow-2xl shadow-black/60 z-50 overflow-hidden"
+          className="absolute right-0 top-full mt-2 w-72 rounded-xl bg-ui-surface border border-ui-border shadow-2xl shadow-black/50 z-50 overflow-hidden"
         >
-          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-ex-border">
-            <span className="text-xs font-semibold text-ex-text">
+          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-ui-border">
+            <span className="text-xs font-semibold text-ui-ink">
               Indikator Teknikal
             </span>
             <div className="flex items-center gap-2.5">
@@ -84,7 +84,7 @@ export function IndicatorPicker({ value, onChange }: IndicatorPickerProps) {
                 <button
                   type="button"
                   onClick={clearAll}
-                  className="text-[11px] text-ex-muted hover:text-ex-text transition-colors"
+                  className="text-[11px] text-ui-ink-secondary hover:text-ui-ink transition-colors"
                 >
                   Nonaktifkan
                 </button>
@@ -93,7 +93,7 @@ export function IndicatorPicker({ value, onChange }: IndicatorPickerProps) {
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Tutup pop-up indikator"
-                className="p-0.5 rounded text-ex-muted hover:text-ex-text transition-colors"
+                className="p-0.5 rounded text-ui-ink-secondary hover:text-ui-ink transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -109,10 +109,8 @@ export function IndicatorPicker({ value, onChange }: IndicatorPickerProps) {
                   key={key}
                   type="button"
                   onClick={() => toggle(key)}
-                  className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-md text-left transition-colors ${
-                    isOn
-                      ? "bg-ex-panel"
-                      : "hover:bg-ex-panel/50"
+                  className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                    isOn ? "bg-ui-elevated" : "hover:bg-ui-hover/60"
                   }`}
                 >
                   <div className="flex items-start gap-2.5 min-w-0">
@@ -121,10 +119,10 @@ export function IndicatorPicker({ value, onChange }: IndicatorPickerProps) {
                       style={{ backgroundColor: meta.color }}
                     />
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-ex-text leading-tight">
+                      <div className="text-xs font-medium text-ui-ink leading-tight">
                         {meta.label}
                       </div>
-                      <div className="text-[11px] text-ex-muted leading-snug mt-0.5">
+                      <div className="text-[11px] text-ui-ink-secondary leading-snug mt-0.5">
                         {meta.desc}
                       </div>
                     </div>
@@ -132,8 +130,8 @@ export function IndicatorPicker({ value, onChange }: IndicatorPickerProps) {
                   <span
                     className={`w-4 h-4 rounded shrink-0 flex items-center justify-center border transition-colors ${
                       isOn
-                        ? "bg-ex-blue border-ex-blue text-white"
-                        : "border-ex-border text-transparent"
+                        ? "bg-ui-accent-bg border-ui-accent-bg text-ui-accent-ink"
+                        : "border-ui-border text-transparent"
                     }`}
                   >
                     <Check className="w-3 h-3" strokeWidth={2.5} />

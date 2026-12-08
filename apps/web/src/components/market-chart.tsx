@@ -11,15 +11,20 @@ import {
   CrosshairMode,
   ISeriesApi,
   IChartApi,
+  IPriceLine,
   ISeriesMarkersPluginApi,
+  SeriesMarker,
   Time,
   LineStyle,
 } from "lightweight-charts";
 import { ZoomIn, TrendingUp, Minus, Ruler, Undo2, Trash2 } from "lucide-react";
+import { getChartThemePalette, type UiTheme } from "../lib/theme";
 import ChartDrawings from "./chart-drawings";
+import ChartPositionOverlay from "./chart-position-overlay";
 import type { Drawing, DrawingTool } from "../lib/drawing";
 import {
   buildChartMarkers,
+  findNearestCandleTime,
   type CalendarMarkerEvent,
 } from "../lib/chart-markers";
 import {
@@ -40,6 +45,10 @@ import {
 } from "../lib/indicators";
 import { dataAge, type DataAge } from "../lib/data-age";
 import type { LiveTick } from "../lib/market-feed";
+import {
+  computeFloatingPositionMetrics,
+  type ChartOpenPosition,
+} from "../lib/trade-positions";
 
 // Drawing per timeframe, memori saja (bukan localStorage — sengaja sederhana;
 // refresh halaman mengosongkan, sesuai scope "alat bantu belajar").
@@ -96,6 +105,19 @@ export interface MarketChartProps {
   externalTick?: LiveTick | null;
   /** Bila true, chart tidak membuka EventSource internal sendiri. */
   useExternalStream?: boolean;
+  /** Tema visual aktif dari toolbar atas. */
+  theme?: UiTheme;
+  /** Level sinyal TP / SL / Entry saat tab Signals Hermes aktif. */
+  signalLevels?: {
+    entry?: number | null;
+    stopLoss?: number | null;
+    takeProfit?: number | null;
+  } | null;
+  /** Posisi Deriv Demo berstatus open untuk digambar langsung di chart. */
+  openPositions?: ChartOpenPosition[];
+  /** Handler tutup posisi langsung dari Entry Order Tag pada chart. */
+  onClosePosition?: (tradeId: string) => void;
+  closingTradeId?: string | null;
   onPriceUpdate?: (price: { open: number; high: number; low: number; close: number; change: number }) => void;
 }
 
@@ -123,12 +145,24 @@ export function MarketChart({
   viewSettings = DEFAULT_CHART_VIEW,
   externalTick,
   useExternalStream = false,
+  theme = "dark",
+  signalLevels = null,
+  openPositions = [],
+  onClosePosition,
+  closingTradeId = null,
   onPriceUpdate,
 }: MarketChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const signalPriceLinesRef = useRef<IPriceLine[]>([]);
+  const positionPriceLinesRef = useRef<IPriceLine[]>([]);
+  const openPositionsRef = useRef<ChartOpenPosition[]>(openPositions);
+  openPositionsRef.current = openPositions;
+  const isCrosshairHoveredRef = useRef(false);
+  const themeRef = useRef<UiTheme>(theme);
+  themeRef.current = theme;
   // v5: marker series bukan method series — plugin terpisah, di-update setMarkers().
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
@@ -150,6 +184,8 @@ export function MarketChart({
 
   // Alat gambar: tool aktif + daftar drawing (init dari memori per-TF).
   const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
+  const drawingToolRef = useRef<DrawingTool | null>(null);
+  drawingToolRef.current = drawingTool;
   const [drawings, setDrawings] = useState<Drawing[]>(
     () => drawingsByTf.get(timeframe) ?? []
   );
@@ -209,18 +245,38 @@ export function MarketChart({
   const [markerCount, setMarkerCount] = useState(0);
 
   function applyMarkers(candles: CandleItem[]) {
-    if (!viewSettingsRef.current.showMacroMarkers) {
-      markersPluginRef.current?.setMarkers([]);
-      setMarkerCount(0);
-      return;
+    if (!markersPluginRef.current) return;
+    const tfSec = getTimeframeSeconds(timeframeRef.current);
+    const markers: SeriesMarker<Time>[] = [];
+    let calendarCount = 0;
+
+    if (viewSettingsRef.current.showMacroMarkers) {
+      const built = buildChartMarkers(candles, calendarEventsRef.current, tfSec);
+      markers.push(...built.markers);
+      calendarCount = built.calendarCount;
     }
-    const built = buildChartMarkers(
-      candles,
-      calendarEventsRef.current,
-      getTimeframeSeconds(timeframeRef.current)
-    );
-    markersPluginRef.current?.setMarkers(built.markers);
-    setMarkerCount(built.calendarCount);
+
+    if (candles.length > 0 && openPositionsRef.current.length > 0) {
+      const palette = getChartThemePalette(themeRef.current);
+      const minTs = candles[0]!.time as number;
+      const maxTs = (candles[candles.length - 1]!.time as number) + tfSec;
+      for (const pos of openPositionsRef.current) {
+        if (pos.createdAt <= 0 || pos.createdAt < minTs || pos.createdAt > maxTs) continue;
+        const nearest = findNearestCandleTime(candles, pos.createdAt);
+        if (nearest === null) continue;
+        markers.push({
+          time: nearest,
+          position: pos.side === "BUY" ? "belowBar" : "aboveBar",
+          shape: pos.side === "BUY" ? "arrowUp" : "arrowDown",
+          color: pos.side === "BUY" ? palette.upColor : palette.downColor,
+          text: pos.side,
+        });
+      }
+    }
+
+    markers.sort((a, b) => (a.time as number) - (b.time as number));
+    markersPluginRef.current.setMarkers(markers);
+    setMarkerCount((prev) => (prev === calendarCount ? prev : calendarCount));
   }
   const lastPriceRef = useRef<number | null>(null);
   // Tick SSE Deriv terakhir (ms epoch). Umur data = now - max(candle ts, tick
@@ -251,40 +307,42 @@ export function MarketChart({
   const isReadyRef = useRef(false);
   const userHasInteractedRef = useRef(false);
 
-  // Initialize Lightweight Charts canvas with institutional dark theme
+  // Initialize Lightweight Charts canvas with active Aurum theme
   useEffect(() => {
     if (!chartContainerRef.current) return;
+    const palette = getChartThemePalette(themeRef.current);
 
     const chart = createChart(chartContainerRef.current, {
+      autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#0B0E13" },
-        textColor: "#8A94A6",
+        background: { type: ColorType.Solid, color: palette.background },
+        textColor: palette.textColor,
       },
       grid: {
-        vertLines: { color: "#131822" },
-        horzLines: { color: "#131822" },
+        vertLines: { color: palette.gridColor },
+        horzLines: { color: palette.gridColor },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: "rgba(138, 148, 166, 0.3)",
+          color: "rgba(155, 163, 180, 0.28)",
           width: 1,
           style: 3,
-          labelBackgroundColor: "#191F2C",
+          labelBackgroundColor: palette.crosshairBg,
         },
         horzLine: {
-          color: "rgba(138, 148, 166, 0.3)",
+          color: "rgba(155, 163, 180, 0.28)",
           width: 1,
           style: 3,
-          labelBackgroundColor: "#E5484D",
+          labelBackgroundColor: palette.downColor,
         },
       },
       rightPriceScale: {
-        borderColor: "#1E2533",
+        borderColor: palette.borderColor,
         scaleMargins: VIEWPORT_CONFIG.priceScaleMargins,
       },
       timeScale: {
-        borderColor: "#1E2533",
+        borderColor: palette.borderColor,
         timeVisible: true,
         secondsVisible: false,
         barSpacing: VIEWPORT_CONFIG.barSpacing,
@@ -305,15 +363,15 @@ export function MarketChart({
       },
     });
 
-    // Candlestick Theme: Blue Bullish, Muted Crimson Bearish
+    // Candlestick Theme: Emerald Bullish, Rose Bearish (active Aurum mode)
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#3B82F6",
-      downColor: "#E5484D",
+      upColor: palette.upColor,
+      downColor: palette.downColor,
       borderVisible: true,
-      borderUpColor: "#3B82F6",
-      borderDownColor: "#E5484D",
-      wickUpColor: "#3B82F6",
-      wickDownColor: "#E5484D",
+      borderUpColor: palette.upColor,
+      borderDownColor: palette.downColor,
+      wickUpColor: palette.upColor,
+      wickDownColor: palette.downColor,
     });
 
     const volumeSeries = chart.addSeries(HistogramSeries, {
@@ -374,9 +432,11 @@ export function MarketChart({
         param.point.x < 0 ||
         param.point.y < 0
       ) {
+        isCrosshairHoveredRef.current = false;
         return;
       }
 
+      isCrosshairHoveredRef.current = true;
       const data = param.seriesData.get(candleSeries) as CandleItem | undefined;
       if (data && data.open !== undefined) {
         const change = Number((((data.close - data.open) / data.open) * 100).toFixed(2));
@@ -527,21 +587,65 @@ export function MarketChart({
       }
     });
 
-    // ResizeObserver ensures instant responsive adjustment without jank.
-    // Container flex-1 + min-h-0 di semua ancestor membuat ukuran container
-    // benar-benar menyusut/membesar mengikuti layout; chart mengikuti via resize().
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.round(entry.contentRect.width);
-        const h = Math.round(entry.contentRect.height);
-        if (w > 0 && h > 0 && chartRef.current) {
-          chartRef.current.resize(w, h);
+    // Tarik bebas naik-turun di area candle (geser sumbu harga vertikal 1:1
+    // saat autoScale aktif; setelah lepas ke manual, Lightweight Charts ambil alih).
+    let vertDrag: {
+      startY: number;
+      startRange: { from: number; to: number };
+      plotHeight: number;
+      unlocked: boolean;
+    } | null = null;
+
+    const onPlotPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || drawingToolRef.current) return;
+      const el = chartContainerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const axisW = chart.priceScale("right").width() || 64;
+      if (x >= rect.width - axisW) return;
+
+      const ps = chart.priceScale("right");
+      if (!ps.options().autoScale) return;
+
+      const plotHeight = Math.max(1, el.clientHeight - 28);
+      let startRange = ps.getVisibleRange();
+      if (!startRange) {
+        const pTop = candleSeries.coordinateToPrice(0);
+        const pBot = candleSeries.coordinateToPrice(plotHeight);
+        if (pTop !== null && pBot !== null && Number.isFinite(pTop) && Number.isFinite(pBot)) {
+          startRange = { from: Math.min(pTop, pBot), to: Math.max(pTop, pBot) };
         }
       }
-    });
+      if (!startRange) return;
+      vertDrag = { startY: e.clientY, startRange, plotHeight, unlocked: false };
+    };
 
-    if (chartContainerRef.current) {
-      resizeObserver.observe(chartContainerRef.current);
+    const onPlotPointerMove = (e: PointerEvent) => {
+      if (!vertDrag) return;
+      const dy = e.clientY - vertDrag.startY;
+      if (!vertDrag.unlocked && Math.abs(dy) < 6) return;
+      vertDrag.unlocked = true;
+
+      const ps = chart.priceScale("right");
+      ps.applyOptions({ autoScale: false });
+      const span = Math.max(0.01, vertDrag.startRange.to - vertDrag.startRange.from);
+      const deltaPrice = (dy / vertDrag.plotHeight) * span;
+      ps.setVisibleRange({
+        from: vertDrag.startRange.from + deltaPrice,
+        to: vertDrag.startRange.to + deltaPrice,
+      });
+    };
+
+    const onPlotPointerUp = () => {
+      vertDrag = null;
+    };
+
+    if (chartContainerEl) {
+      chartContainerEl.addEventListener("pointerdown", onPlotPointerDown);
+      window.addEventListener("pointermove", onPlotPointerMove);
+      window.addEventListener("pointerup", onPlotPointerUp);
+      window.addEventListener("pointercancel", onPlotPointerUp);
     }
 
     // Real-Time Server-Sent Events (SSE) for low-overhead live tick updates
@@ -617,7 +721,13 @@ export function MarketChart({
         }
 
         candleSeriesRef.current.update(targetCandle);
-        applyIndicators();
+        if (
+          indicatorsRef.current.ma ||
+          indicatorsRef.current.bb ||
+          indicatorsRef.current.rsi
+        ) {
+          applyIndicators();
+        }
         volumeSeriesRef.current?.update({
           time: targetCandle.time,
           value: targetCandle.volume ?? 0,
@@ -632,7 +742,9 @@ export function MarketChart({
           close: targetCandle.close,
           change,
         };
-        setHoveredCandle(val);
+        if (!isCrosshairHoveredRef.current) {
+          setHoveredCandle(val);
+        }
         onPriceUpdateRef.current?.(val);
         refreshDataAge();
       } catch {
@@ -720,19 +832,26 @@ export function MarketChart({
         chartContainerEl.removeEventListener("pointerdown", onUserTouch);
         chartContainerEl.removeEventListener("mousedown", onUserTouch);
         chartContainerEl.removeEventListener("touchstart", onUserTouch);
+        chartContainerEl.removeEventListener("pointerdown", onPlotPointerDown);
       }
       window.removeEventListener("wheel", onUserTouch);
       window.removeEventListener("pointerdown", onUserTouch);
       window.removeEventListener("mousedown", onUserTouch);
       window.removeEventListener("touchstart", onUserTouch);
+      window.removeEventListener("pointermove", onPlotPointerMove);
+      window.removeEventListener("pointerup", onPlotPointerUp);
+      window.removeEventListener("pointercancel", onPlotPointerUp);
       if (saveRangeTimer) clearTimeout(saveRangeTimer);
-      resizeObserver.disconnect();
       isStreamDisposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (rolloverTimer) clearTimeout(rolloverTimer);
       eventSource?.close();
       // Plugin marker ikut dibongkar bersama chart.remove().
       markersPluginRef.current = null;
+      signalPriceLinesRef.current = [];
+      positionPriceLinesRef.current = [];
+      candleSeriesRef.current = null;
+      volumeSeriesRef.current = null;
       chart.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1000,10 +1119,13 @@ export function MarketChart({
       lastTickAtRef.current
     );
     if (!newestMs) {
-      setDataAgeInfo(null);
+      setDataAgeInfo((prev) => (prev === null ? prev : null));
       return;
     }
-    setDataAgeInfo(dataAge(new Date(newestMs).toISOString(), Date.now()));
+    const nextAge = dataAge(new Date(newestMs).toISOString(), Date.now());
+    setDataAgeInfo((prev) =>
+      prev && prev.tone === nextAge.tone && prev.label === nextAge.label ? prev : nextAge
+    );
   };
 
   function toSeriesData(candles: CandleItem[], points: IndicatorPoint[]) {
@@ -1013,31 +1135,35 @@ export function MarketChart({
   }
 
   /**
-   * (Re)hitung + terapkan semua indikator dari currentCandlesRef. Dipanggil
-   * setelah setData awal, prepend history, dan tick SSE — satu pintu.
+   * (Re)hitung + terapkan hanya indikator yang sedang aktif dari currentCandlesRef.
    */
   function applyIndicators() {
     const active = indicatorsRef.current;
     const candles = currentCandlesRef.current;
     const chart = chartRef.current;
-    const closes = candles.map((c) => c.close);
+    const hasAnyActive = active.ma || active.bb || active.rsi;
+    const closes = hasAnyActive && candles.length > 0 ? candles.map((c) => c.close) : [];
 
-    const maPts = candles.length > 0 ? sma(closes, 20) : [];
-    const bb = candles.length > 0 ? bollinger(closes, 20, 2) : null;
-    const rsiPts = candles.length > 0 ? rsi(closes, 14) : [];
-    const maData = toSeriesData(candles, maPts);
-    const rsiData = toSeriesData(candles, rsiPts);
+    const maPts = active.ma && closes.length > 0 ? sma(closes, 20) : undefined;
+    const bb = active.bb && closes.length > 0 ? bollinger(closes, 20, 2) : null;
+    const rsiPts = active.rsi && closes.length > 0 ? rsi(closes, 14) : undefined;
 
     maSeriesRef.current?.applyOptions({ visible: active.ma });
-    maSeriesRef.current?.setData(maData);
+    if (active.ma && maPts) {
+      maSeriesRef.current?.setData(toSeriesData(candles, maPts));
+    }
+
     for (const [ref, points] of [
       [bbUpperRef, bb?.upper],
       [bbMiddleRef, bb?.middle],
       [bbLowerRef, bb?.lower],
     ] as const) {
       ref.current?.applyOptions({ visible: active.bb });
-      ref.current?.setData(points ? toSeriesData(candles, points) : []);
+      if (active.bb && points) {
+        ref.current?.setData(toSeriesData(candles, points));
+      }
     }
+
     if (chart) {
       if (active.rsi) {
         if (!rsiSeriesRef.current) {
@@ -1076,7 +1202,7 @@ export function MarketChart({
           rsiSeriesRef.current = rsiSeries;
         }
         rsiSeriesRef.current.applyOptions({ visible: true });
-        rsiSeriesRef.current.setData(rsiData);
+        rsiSeriesRef.current.setData(rsiPts ? toSeriesData(candles, rsiPts) : []);
         const rsiPane = chart.panes()[1];
         if (rsiPane) rsiPane.setHeight(110);
       } else {
@@ -1102,11 +1228,14 @@ export function MarketChart({
       }
       return undefined;
     };
-    setIndicatorLegend({
-      ma: active.ma ? last(maPts) : undefined,
-      bb: active.bb ? last(bb?.middle) : undefined,
-      rsi: active.rsi ? last(rsiPts) : undefined,
-    });
+    const nextMa = active.ma ? last(maPts) : undefined;
+    const nextBb = active.bb ? last(bb?.middle) : undefined;
+    const nextRsi = active.rsi ? last(rsiPts) : undefined;
+    setIndicatorLegend((prev) =>
+      prev.ma === nextMa && prev.bb === nextBb && prev.rsi === nextRsi
+        ? prev
+        : { ma: nextMa, bb: nextBb, rsi: nextRsi }
+    );
   }
 
   useEffect(() => {
@@ -1116,21 +1245,160 @@ export function MarketChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [indicators, viewSettings]);
 
+  // Sinkronkan palet Lightweight Charts ketika user mengganti tema UI.
+  useEffect(() => {
+    const palette = getChartThemePalette(theme);
+    chartRef.current?.applyOptions({
+      layout: {
+        background: { type: ColorType.Solid, color: palette.background },
+        textColor: palette.textColor,
+      },
+      grid: {
+        vertLines: { color: palette.gridColor },
+        horzLines: { color: palette.gridColor },
+      },
+      crosshair: {
+        vertLine: { labelBackgroundColor: palette.crosshairBg },
+        horzLine: { labelBackgroundColor: palette.downColor },
+      },
+      rightPriceScale: { borderColor: palette.borderColor },
+      timeScale: { borderColor: palette.borderColor },
+    });
+    candleSeriesRef.current?.applyOptions({
+      upColor: palette.upColor,
+      downColor: palette.downColor,
+      borderUpColor: palette.upColor,
+      borderDownColor: palette.downColor,
+      wickUpColor: palette.upColor,
+      wickDownColor: palette.downColor,
+    });
+  }, [theme]);
+
+  // Gambar garis horizontal TP / SL / Entry ketika Hermes Signals aktif (jika belum ada posisi open).
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+
+    for (const line of signalPriceLinesRef.current) {
+      try {
+        series.removePriceLine(line);
+      } catch {}
+    }
+    signalPriceLinesRef.current = [];
+
+    if (!signalLevels || openPositions.length > 0) return;
+    const palette = getChartThemePalette(theme);
+
+    if (typeof signalLevels.takeProfit === "number" && Number.isFinite(signalLevels.takeProfit)) {
+      signalPriceLinesRef.current.push(
+        series.createPriceLine({
+          price: signalLevels.takeProfit,
+          color: palette.upColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          axisLabelColor: palette.bullBg,
+          axisLabelTextColor: palette.upColor,
+          title: "TP",
+        })
+      );
+    }
+    if (typeof signalLevels.stopLoss === "number" && Number.isFinite(signalLevels.stopLoss)) {
+      signalPriceLinesRef.current.push(
+        series.createPriceLine({
+          price: signalLevels.stopLoss,
+          color: palette.downColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          axisLabelColor: palette.bearBg,
+          axisLabelTextColor: palette.downColor,
+          title: "SL",
+        })
+      );
+    }
+  }, [signalLevels, openPositions.length, theme, timeframe]);
+
+  // Gambar garis posisi aktif (Entry, TP, SL) & marker entry sesuai desain OpenPencil Page 1.
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+
+    for (const line of positionPriceLinesRef.current) {
+      try {
+        series.removePriceLine(line);
+      } catch {}
+    }
+    positionPriceLinesRef.current = [];
+
+    applyMarkers(currentCandlesRef.current);
+
+    if (openPositions.length === 0) return;
+    const palette = getChartThemePalette(theme);
+
+    for (const pos of openPositions) {
+      positionPriceLinesRef.current.push(
+        series.createPriceLine({
+          price: pos.entryPrice,
+          color: palette.entryLineColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          axisLabelColor: palette.elevatedBg,
+          axisLabelTextColor: palette.inkPrimary,
+          title: "",
+        })
+      );
+      if (typeof pos.takeProfitPrice === "number" && Number.isFinite(pos.takeProfitPrice)) {
+        positionPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: pos.takeProfitPrice,
+            color: palette.upColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            axisLabelColor: palette.bullBg,
+            axisLabelTextColor: palette.upColor,
+            title: "",
+          })
+        );
+      }
+      if (typeof pos.stopLossPrice === "number" && Number.isFinite(pos.stopLossPrice)) {
+        positionPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: pos.stopLossPrice,
+            color: palette.downColor,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            axisLabelColor: palette.bearBg,
+            axisLabelTextColor: palette.downColor,
+            title: "",
+          })
+        );
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openPositions, theme, timeframe]);
+
   const srcText = sourceLabel(dataSource);
 
   return (
-    <div className="relative w-full h-full flex bg-ex-bg overflow-hidden select-none">
+    <div className="relative w-full h-full flex bg-ui-canvas overflow-hidden select-none">
       {/* Toolbar vertikal sisi kiri — khusus alat zoom & gambar dengan ikon seragam. */}
-      <aside className="w-10 border-r border-ex-border bg-ex-surface flex flex-col items-center py-2.5 gap-1.5 z-20 shrink-0 select-none">
+      <aside className="w-10 border-r border-ui-border-subtle bg-ui-surface flex flex-col items-center py-2.5 gap-1.5 z-20 shrink-0 select-none">
         <button
           type="button"
-          onClick={() => chartRef.current?.timeScale().fitContent()}
-          title="Sesuaikan rentang chart"
-          className="w-7 h-7 flex items-center justify-center rounded-md text-ex-muted hover:text-ex-text hover:bg-ex-panel transition-colors"
+          onClick={() => {
+            chartRef.current?.priceScale("right").applyOptions({ autoScale: true });
+            chartRef.current?.timeScale().fitContent();
+          }}
+          title="Sesuaikan rentang chart & auto-scale harga"
+          className="w-7 h-7 flex items-center justify-center rounded-md text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover transition-colors"
         >
           <ZoomIn className="w-4 h-4" strokeWidth={1.6} />
         </button>
-        <div className="w-5 border-t border-ex-border my-0.5" />
+        <div className="w-5 border-t border-ui-border my-0.5" />
         {([
           ["trendline", TrendingUp, "Trendline — klik 2 titik"],
           ["hline", Minus, "Garis horizontal — klik 1 titik"],
@@ -1144,8 +1412,8 @@ export function MarketChart({
               title={`${title} (Esc = batal)`}
               className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors ${
                 drawingTool === t
-                  ? "text-ex-bg bg-ex-yellow"
-                  : "text-ex-muted hover:text-ex-text hover:bg-ex-panel"
+                  ? "text-ui-accent-ink bg-ui-accent-bg"
+                  : "text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover"
               }`}
             >
               <Icon className="w-4 h-4" strokeWidth={1.6} />
@@ -1154,12 +1422,12 @@ export function MarketChart({
         )}
         {drawings.length > 0 && (
           <>
-            <div className="w-5 border-t border-ex-border my-0.5" />
+            <div className="w-5 border-t border-ui-border my-0.5" />
             <button
               type="button"
               onClick={() => changeDrawings(drawings.slice(0, -1))}
               title="Urungkan gambar terakhir"
-              className="w-7 h-7 flex items-center justify-center rounded-md text-ex-muted hover:text-ex-text hover:bg-ex-panel transition-colors"
+              className="w-7 h-7 flex items-center justify-center rounded-md text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover transition-colors"
             >
               <Undo2 className="w-4 h-4" strokeWidth={1.6} />
             </button>
@@ -1167,7 +1435,7 @@ export function MarketChart({
               type="button"
               onClick={() => changeDrawings([])}
               title="Hapus semua gambar"
-              className="w-7 h-7 flex items-center justify-center rounded-md text-ex-muted hover:text-ex-text hover:bg-ex-panel transition-colors"
+              className="w-7 h-7 flex items-center justify-center rounded-md text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover transition-colors"
             >
               <Trash2 className="w-4 h-4" strokeWidth={1.6} />
             </button>
@@ -1177,85 +1445,128 @@ export function MarketChart({
 
       {/* Area kanvas chart */}
       <div className="relative flex-1 h-full min-w-0 min-h-0 flex flex-col">
-        {/* Overlay informasi ringkas: pasangan, OHLC aktif, dan indikator aktif */}
-        <div className="absolute top-2.5 left-3.5 right-3.5 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ex-muted pointer-events-none select-none tabular-nums">
-          <span className="font-medium text-ex-text">
-            XAU/USD <span className="text-ex-muted font-normal">{timeframe}</span>
-          </span>
-          {srcText && (
-            <span title={sourceTitle(dataSource)} className="pointer-events-auto hidden md:inline text-ex-muted/80">
-              {srcText}
+        {/* Overlay informasi ringkas: pasangan, OHLC aktif, indikator aktif, & level TP/SL */}
+        <div className="absolute top-2.5 left-3.5 right-3.5 z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-ui-ink-secondary pointer-events-none select-none font-mono tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+            <span className="font-semibold text-ui-ink font-sans">
+              XAU/USD <span className="text-ui-ink-secondary font-mono font-normal">{timeframe}</span>
             </span>
-          )}
-          {hoveredCandle ? (
-            <div className="flex items-center gap-2.5">
-              <span className="hidden sm:inline">
-                O <span className="text-ex-text">{hoveredCandle.open.toFixed(2)}</span>
+            {srcText && (
+              <span title={sourceTitle(dataSource)} className="pointer-events-auto hidden md:inline text-ui-ink-muted">
+                {srcText}
               </span>
-              <span className="hidden sm:inline">
-                H <span className="text-ex-text">{hoveredCandle.high.toFixed(2)}</span>
-              </span>
-              <span className="hidden sm:inline">
-                L <span className="text-ex-text">{hoveredCandle.low.toFixed(2)}</span>
-              </span>
-              <span>
-                C{" "}
-                <span className={hoveredCandle.close >= hoveredCandle.open ? "text-ex-blue" : "text-ex-red"}>
-                  {hoveredCandle.close.toFixed(2)}
+            )}
+            {hoveredCandle ? (
+              <div className="flex items-center gap-2.5">
+                <span className="hidden sm:inline">
+                  O <span className="text-ui-ink">{hoveredCandle.open.toFixed(2)}</span>
                 </span>
+                <span className="hidden sm:inline">
+                  H <span className="text-ui-ink">{hoveredCandle.high.toFixed(2)}</span>
+                </span>
+                <span className="hidden sm:inline">
+                  L <span className="text-ui-ink">{hoveredCandle.low.toFixed(2)}</span>
+                </span>
+                <span>
+                  C{" "}
+                  <span className={hoveredCandle.close >= hoveredCandle.open ? "text-ui-bull" : "text-ui-bear"}>
+                    {hoveredCandle.close.toFixed(2)}
+                  </span>
+                </span>
+                <span className={hoveredCandle.change >= 0 ? "text-ui-bull" : "text-ui-bear"}>
+                  {hoveredCandle.change >= 0 ? `+${hoveredCandle.change}%` : `${hoveredCandle.change}%`}
+                </span>
+              </div>
+            ) : null}
+            {(Object.keys(indicatorLegend) as IndicatorKey[]).length > 0 && (
+              <div className="flex items-center gap-2.5">
+                {(Object.entries(indicatorLegend) as [IndicatorKey, number | undefined][]).map(
+                  ([key, value]) =>
+                    value !== undefined &&
+                    value !== null && (
+                      <span key={key} className="hidden sm:inline" style={{ color: INDICATORS[key].color }}>
+                        {INDICATORS[key].label.split(" ")[0]}{" "}
+                        <span>{key === "rsi" ? value.toFixed(1) : value.toFixed(2)}</span>
+                      </span>
+                    )
+                )}
+              </div>
+            )}
+            {markerCount > 0 && (
+              <span
+                title="Penanda rilis makro (CPI, NFP, FOMC, PCE) tampil di bawah candle."
+                className="pointer-events-auto hidden lg:inline text-ui-ink-muted"
+              >
+                {markerCount} rilis makro
               </span>
-              <span className={hoveredCandle.change >= 0 ? "text-ex-blue" : "text-ex-red"}>
-                {hoveredCandle.change >= 0 ? `+${hoveredCandle.change}%` : `${hoveredCandle.change}%`}
+            )}
+            {dataAgeInfo && dataAgeInfo.tone !== "fresh" && dataAgeInfo.tone !== "unknown" && (
+              <span
+                title={`Data terakhir ${dataAgeInfo.hours?.toFixed(1)} jam lalu.`}
+                className={`pointer-events-auto rounded px-1.5 py-0.5 text-[10px] ${
+                  dataAgeInfo.tone === "warn"
+                    ? "bg-ui-warn-bg border border-ui-warn-border text-ui-warn"
+                    : "bg-ui-bear-bg border border-ui-bear-border text-ui-bear"
+                }`}
+              >
+                Data {dataAgeInfo.label} lalu
               </span>
-            </div>
-          ) : null}
-          {(Object.keys(indicatorLegend) as IndicatorKey[]).length > 0 && (
-            <div className="flex items-center gap-2.5">
-              {(Object.entries(indicatorLegend) as [IndicatorKey, number | undefined][]).map(
-                ([key, value]) =>
-                  value !== undefined &&
-                  value !== null && (
-                    <span key={key} className="hidden sm:inline" style={{ color: INDICATORS[key].color }}>
-                      {INDICATORS[key].label.split(" ")[0]}{" "}
-                      <span>{key === "rsi" ? value.toFixed(1) : value.toFixed(2)}</span>
+            )}
+            {timeframe === "30m" && dataSource === "csv-historical" && (
+              <span
+                title="Timeframe 30m diturunkan dari candle H1 (estimasi)."
+                className="pointer-events-auto rounded bg-ui-warn-bg border border-ui-warn-border text-ui-warn px-1.5 py-0.5 text-[10px]"
+              >
+                Estimasi H1
+              </span>
+            )}
+          </div>
+
+          {openPositions.length > 0 ? (
+            <div className="pointer-events-auto inline-flex items-center gap-1.5 text-[10px] font-mono tabular-nums bg-ui-elevated px-2 py-0.5 rounded-[4px] border border-ui-border-subtle text-ui-ink">
+              {(() => {
+                const pos = openPositions[0]!;
+                const spot = externalTick?.price ?? lastPriceRef.current ?? hoveredCandle?.close ?? null;
+                const floating = computeFloatingPositionMetrics(pos, spot);
+                return (
+                  <>
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        pos.side === "BUY" ? "bg-ui-bull" : "bg-ui-bear"
+                      }`}
+                    />
+                    <span className="whitespace-nowrap">
+                      {pos.side === "BUY" ? "LONG" : "SHORT"} ${pos.stakeUsd}
+                      {floating.pipsDelta !== null
+                        ? ` · ${floating.pipsDelta >= 0 ? "+" : ""}${floating.pipsDelta.toFixed(1)}p`
+                        : ` · x${pos.multiplier}`}
+                      {pos.riskReward !== null ? ` · R:R 1:${pos.riskReward.toFixed(2)}` : ""}
                     </span>
-                  )
-              )}
+                    {openPositions.length > 1 && (
+                      <span className="text-ui-ink-muted">+{openPositions.length - 1}</span>
+                    )}
+                  </>
+                );
+              })()}
             </div>
-          )}
-          {markerCount > 0 && (
-            <span
-              title="Penanda rilis makro (CPI, NFP, FOMC, PCE) tampil di bawah candle."
-              className="pointer-events-auto hidden lg:inline text-ex-muted/80"
-            >
-              {markerCount} rilis makro
-            </span>
-          )}
-          {dataAgeInfo && dataAgeInfo.tone !== "fresh" && dataAgeInfo.tone !== "unknown" && (
-            <span
-              title={`Data terakhir ${dataAgeInfo.hours?.toFixed(1)} jam lalu.`}
-              className={`pointer-events-auto rounded px-1.5 py-0.5 text-[10px] ${
-                dataAgeInfo.tone === "warn"
-                  ? "bg-ex-yellow/10 text-ex-yellow"
-                  : "bg-ex-red/10 text-ex-red"
-              }`}
-            >
-              Data {dataAgeInfo.label} lalu
-            </span>
-          )}
-          {timeframe === "30m" && dataSource === "csv-historical" && (
-            <span
-              title="Timeframe 30m diturunkan dari candle H1 (estimasi)."
-              className="pointer-events-auto rounded bg-ex-yellow/10 text-ex-yellow px-1.5 py-0.5 text-[10px]"
-            >
-              Estimasi H1
-            </span>
+          ) : (
+            signalLevels &&
+            (signalLevels.takeProfit != null || signalLevels.stopLoss != null) && (
+              <div className="hidden sm:flex items-center gap-2.5 text-[11px] font-mono tabular-nums bg-ui-canvas/80 px-2 py-0.5 rounded border border-ui-border-subtle">
+                {typeof signalLevels.takeProfit === "number" && (
+                  <span className="text-ui-bull">TP ${signalLevels.takeProfit.toFixed(2)}</span>
+                )}
+                {typeof signalLevels.stopLoss === "number" && (
+                  <span className="text-ui-bear">SL ${signalLevels.stopLoss.toFixed(2)}</span>
+                )}
+              </div>
+            )
           )}
         </div>
 
         {/* Loading state indicator */}
         {isLoading && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 bg-ex-bg/85 text-ex-muted text-xs">
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 bg-ui-canvas/85 text-ui-ink-secondary text-xs">
             <span>Memuat grafik XAU/USD...</span>
           </div>
         )}
@@ -1263,16 +1574,16 @@ export function MarketChart({
         {/* State jujur tanpa data */}
         {noData && !isLoading && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 text-center px-4">
-            <span className="text-xs font-medium text-ex-text">Data belum tersedia untuk timeframe ini</span>
-            <span className="text-xs text-ex-muted max-w-xs">
+            <span className="text-xs font-medium text-ui-ink">Data belum tersedia untuk timeframe ini</span>
+            <span className="text-xs text-ui-ink-secondary max-w-xs">
               Sumber harga kosong. Coba timeframe lain atau tunggu sinkronisasi worker selesai.
             </span>
           </div>
         )}
 
-        {/* Canvas DOM container: min-h-0 (bukan min-h tetap) supaya flex bisa
-            menyusut saat viewport/dock berubah — chart tidak pernah overflow. */}
-        <div ref={chartContainerRef} className="relative w-full flex-1 min-h-0">
+        {/* Canvas DOM container: min-h-0 + overflow-hidden supaya flex bisa
+            menyusut & autoSize mengikuti halus saat viewport/dock/sidebar digeser. */}
+        <div ref={chartContainerRef} className="relative w-full flex-1 min-h-0 overflow-hidden">
           <ChartDrawings
             containerRef={chartContainerRef}
             chartRef={chartRef}
@@ -1281,6 +1592,16 @@ export function MarketChart({
             onToolDone={() => setDrawingTool(null)}
             drawings={drawings}
             onChangeDrawings={changeDrawings}
+          />
+          <ChartPositionOverlay
+            containerRef={chartContainerRef}
+            chartRef={chartRef}
+            candleRef={candleSeriesRef}
+            timeframeSeconds={getTimeframeSeconds(timeframe)}
+            positions={openPositions}
+            liveSpot={externalTick?.price ?? lastPriceRef.current ?? hoveredCandle?.close ?? null}
+            onClosePosition={onClosePosition}
+            closingTradeId={closingTradeId}
           />
         </div>
       </div>

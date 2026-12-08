@@ -74,31 +74,31 @@ export function ChartViewPicker({ value, onChange }: ChartViewPickerProps) {
         aria-expanded={open}
         aria-haspopup="dialog"
         title="Pengaturan tampilan elemen opsional chart"
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+        className={`inline-flex items-center gap-1.5 h-7 px-2 text-xs font-medium rounded-lg border transition-colors ${
           open || extraSubcharts > 0
-            ? "bg-ex-panel text-ex-text border border-ex-border"
-            : "text-ex-muted hover:text-ex-text hover:bg-ex-panel/60 border border-transparent"
+            ? "bg-ui-elevated text-ui-ink border-ui-border"
+            : "bg-ui-canvas/60 text-ui-ink-secondary border-ui-border-subtle hover:text-ui-ink hover:bg-ui-hover"
         }`}
       >
-        <Eye className="w-3.5 h-3.5 text-ex-muted" strokeWidth={1.75} />
-        <span>Tampilan</span>
+        <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
+        <span className="hidden xl:inline">Tampilan</span>
       </button>
 
       {open && (
         <div
           role="dialog"
           aria-label="Pengaturan Tampilan Chart"
-          className="absolute left-0 top-full mt-2 w-72 rounded-lg bg-ex-surface border border-ex-border shadow-2xl shadow-black/60 z-50 overflow-hidden"
+          className="absolute right-0 top-full mt-2 w-72 rounded-xl bg-ui-surface border border-ui-border shadow-2xl shadow-black/50 z-50 overflow-hidden"
         >
-          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-ex-border">
-            <span className="text-xs font-semibold text-ex-text">
+          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-ui-border">
+            <span className="text-xs font-semibold text-ui-ink">
               Tampilan Chart
             </span>
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={resetDefault}
-                className="text-[11px] text-ex-muted hover:text-ex-text transition-colors"
+                className="text-[11px] text-ui-ink-secondary hover:text-ui-ink transition-colors"
               >
                 Standar
               </button>
@@ -106,7 +106,7 @@ export function ChartViewPicker({ value, onChange }: ChartViewPickerProps) {
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Tutup pengaturan tampilan"
-                className="p-0.5 rounded text-ex-muted hover:text-ex-text transition-colors"
+                className="p-0.5 rounded text-ui-ink-secondary hover:text-ui-ink transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -121,23 +121,23 @@ export function ChartViewPicker({ value, onChange }: ChartViewPickerProps) {
                   key={opt.key}
                   type="button"
                   onClick={() => toggle(opt.key)}
-                  className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-md text-left transition-colors ${
-                    isOn ? "bg-ex-panel" : "hover:bg-ex-panel/50"
+                  className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                    isOn ? "bg-ui-elevated" : "hover:bg-ui-hover/60"
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-ex-text leading-tight">
+                    <div className="text-xs font-medium text-ui-ink leading-tight">
                       {opt.label}
                     </div>
-                    <div className="text-[11px] text-ex-muted leading-snug mt-0.5">
+                    <div className="text-[11px] text-ui-ink-secondary leading-snug mt-0.5">
                       {opt.desc}
                     </div>
                   </div>
                   <span
                     className={`w-4 h-4 rounded shrink-0 flex items-center justify-center border transition-colors ${
                       isOn
-                        ? "bg-ex-blue border-ex-blue text-white"
-                        : "border-ex-border text-transparent"
+                        ? "bg-ui-accent-bg border-ui-accent-bg text-ui-accent-ink"
+                        : "border-ui-border text-transparent"
                     }`}
                   >
                     <Check className="w-3 h-3" strokeWidth={2.5} />

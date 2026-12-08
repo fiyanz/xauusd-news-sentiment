@@ -389,10 +389,16 @@ const agentRoutes: FastifyPluginAsync<{
     });
 
     const sendEvent = (data: unknown) => {
-      if (!reply.raw.writableEnded) {
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) {
         reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
       }
     };
+
+    const keepaliveTimer = setInterval(() => {
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) {
+        reply.raw.write(": keepalive\n\n");
+      }
+    }, 10_000);
 
     try {
       await runner.runTurn({
@@ -408,6 +414,7 @@ const agentRoutes: FastifyPluginAsync<{
         reason: error instanceof Error ? error.message : String(error),
       });
     } finally {
+      clearInterval(keepaliveTimer);
       if (!reply.raw.writableEnded) {
         reply.raw.end();
       }
@@ -444,7 +451,7 @@ const agentRoutes: FastifyPluginAsync<{
   );
 
   fastify.get<{ Querystring: { limit?: string } }>("/api/v1/agent/trades", async (request) => {
-    const limit = Math.min(Math.max(Number(request.query.limit) || 25, 1), 100);
+    const limit = Math.min(Math.max(Number(request.query.limit) || 50, 1), 100);
     const trades = await drizzleTradeStore.listRecent(limit);
     return {
       status: "ok",

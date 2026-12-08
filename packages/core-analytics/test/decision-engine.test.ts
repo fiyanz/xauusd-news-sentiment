@@ -205,4 +205,62 @@ describe("evaluateExpectedValueDecision", () => {
     expect(divDl.summary).toContain("divergen priced-in");
     expect(strongDl.score).toBeGreaterThan(weakDl.score);
   });
+
+  it("menahan sinyal (WAIT) saat market sideways/choppy meski harga sedikit di atas MA20 dan COT struktural long", () => {
+    const baseTs = 1_796_630_000;
+    const makeSidewaysCandles = (count: number, tf: "15m" | "1h"): OHLCV[] => {
+      const tfSec = tf === "15m" ? 900 : 3600;
+      const pattern = [3778, 3786, 3774, 3783, 3776, 3788, 3779, 3785];
+      return Array.from({ length: count }, (_, i) => {
+        const close = i === count - 1 ? 3785.4 : pattern[i % pattern.length]!;
+        const open = pattern[(i + 1) % pattern.length]!;
+        return {
+          symbol: "XAUUSD",
+          timeframe: tf,
+          timestampUtc: baseTs + i * tfSec,
+          open,
+          high: Math.max(open, close) + 4,
+          low: Math.min(open, close) - 4,
+          close,
+          volume: 0,
+        };
+      });
+    };
+
+    const report = evaluateExpectedValueDecision({
+      candles1h: makeSidewaysCandles(30, "1h"),
+      candles15m: makeSidewaysCandles(30, "15m"),
+      livePrice: 3785.43,
+      newsSummary: { avgSentimentScore: -0.01, articleCount: 20, relevantCount: 2 },
+      calendarSummary: {
+        hoursToNextHighImpact: 48,
+        nextEventCode: "FOMC",
+        recentSurpriseZ: -1.06,
+        upcomingForecast: {
+          eventCode: "fomc",
+          eventName: "FOMC Rate Decision",
+          releaseTimestampUtc: "2026-12-10T19:00:00Z",
+          expectedXauBias: "NEUTRAL",
+          expectedMedianPips: 11.3,
+          predictedRangePips: 160,
+          probDirectionPct: 50,
+          edgeStatus: "strong",
+          directionAlignment: "DIVERGENT_PRICED_IN",
+          predictedSummary: "HIKE (P50=13.7 bps)",
+        },
+      },
+      cotReport: {
+        nonCommercialLong: 190000,
+        nonCommercialShort: 38762,
+        netPosition: 151238,
+        changeNet: -6111,
+      },
+    });
+
+    expect(report.status).toBe("ok");
+    expect(report.bias).toBe("WAIT");
+    expect(report.stopLoss).toBeNull();
+    expect(report.takeProfit).toBeNull();
+    expect(report.invalidationNote.toLowerCase()).toContain("sideways");
+  });
 });

@@ -8,6 +8,8 @@ export interface TechnicalSummary {
   bbLower: number | null;
   rsi14: number | null;
   atr14: number | null;
+  efficiencyRatio: number | null;
+  sma20SlopeAtr: number | null;
 }
 
 /** Simple Moving Average atas array angka penutupan. */
@@ -108,6 +110,24 @@ export function computeAtr(candles: OHLCV[], period: number = 14): Array<number 
   return out;
 }
 
+/** Kaufman Efficiency Ratio atas array penutupan: 0 = sideways/chop, 1 = tren murni. */
+export function computeEfficiencyRatio(
+  values: number[],
+  period: number = 14
+): number | null {
+  if (!values || values.length < 3 || period <= 0) return null;
+  const w = Math.min(period, values.length - 1);
+  if (w <= 0) return null;
+  const startIdx = values.length - 1 - w;
+  const netMove = Math.abs(values[values.length - 1]! - values[startIdx]!);
+  let totalPath = 0;
+  for (let i = startIdx + 1; i < values.length; i++) {
+    totalPath += Math.abs(values[i]! - values[i - 1]!);
+  }
+  if (totalPath <= 0 || !Number.isFinite(totalPath)) return 0;
+  return Number(Math.min(1, Math.max(0, netMove / totalPath)).toFixed(3));
+}
+
 function lastNonNull(arr: Array<number | null>): number | null {
   for (let i = arr.length - 1; i >= 0; i--) {
     const v = arr[i];
@@ -126,13 +146,32 @@ export function summarizeTechnicals(candles: OHLCV[]): TechnicalSummary | null {
   const rsiArr = computeRsi(closes, 14);
   const atrArr = computeAtr(sorted, 14);
 
+  const sma20 = lastNonNull(smaArr);
+  const atr14 = lastNonNull(atrArr);
+  const efficiencyRatio = computeEfficiencyRatio(closes, 14);
+
+  let sma20SlopeAtr: number | null = null;
+  if (
+    sma20 !== null &&
+    atr14 !== null &&
+    atr14 > 0 &&
+    smaArr.length >= 6
+  ) {
+    const prevSma = smaArr[smaArr.length - 6];
+    if (prevSma !== null && prevSma !== undefined && Number.isFinite(prevSma)) {
+      sma20SlopeAtr = Number(((sma20 - prevSma) / atr14).toFixed(3));
+    }
+  }
+
   return {
     latestClose: sorted[sorted.length - 1]!.close,
-    sma20: lastNonNull(smaArr),
+    sma20,
     bbUpper: lastNonNull(bb.upper),
     bbMiddle: lastNonNull(bb.middle),
     bbLower: lastNonNull(bb.lower),
     rsi14: lastNonNull(rsiArr),
-    atr14: lastNonNull(atrArr),
+    atr14,
+    efficiencyRatio,
+    sma20SlopeAtr,
   };
 }

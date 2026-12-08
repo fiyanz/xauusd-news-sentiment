@@ -282,20 +282,36 @@ interface RawNonStreamResponse {
 
 class ToolCallAccumulator {
   private readonly slots = new Map<number, { id: string; name: string; arguments: string }>();
+  private readonly idToIndex = new Map<string, number>();
+  private lastIndex = 0;
 
   push(deltas: RawToolCallDelta[] | undefined): void {
     if (!deltas) return;
     for (const delta of deltas) {
-      const idx = typeof delta.index === "number" ? delta.index : 0;
+      let idx: number;
+      if (typeof delta.index === "number") {
+        idx = delta.index;
+      } else if (delta.id && this.idToIndex.has(delta.id)) {
+        idx = this.idToIndex.get(delta.id)!;
+      } else if (delta.id) {
+        idx = this.slots.size > 0 ? Math.max(...this.slots.keys()) + 1 : 0;
+      } else {
+        idx = this.lastIndex;
+      }
+
       const existing = this.slots.get(idx) ?? {
         id: delta.id || `call_${idx + 1}`,
         name: "",
         arguments: "",
       };
-      if (delta.id) existing.id = delta.id;
+      if (delta.id) {
+        existing.id = delta.id;
+        this.idToIndex.set(delta.id, idx);
+      }
       if (delta.function?.name) existing.name += delta.function.name;
       if (delta.function?.arguments) existing.arguments += delta.function.arguments;
       this.slots.set(idx, existing);
+      this.lastIndex = idx;
     }
   }
 
@@ -318,8 +334,10 @@ async function consumeSseStream(
   let buffer = "";
   let content = "";
   let finishReason: string | null = null;
+  let streamDone = false;
+  let suppressingXmlToolCall = false;
 
-  while (true) {
+  while (!streamDone) {
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
@@ -332,6 +350,7 @@ async function consumeSseStream(
       if (!line || !line.startsWith("data:")) continue;
       const payload = line.slice(5).trim();
       if (payload === "[DONE]") {
+        streamDone = true;
         break;
       }
 
@@ -343,13 +362,26 @@ async function consumeSseStream(
         const deltaContent = choice.delta?.content;
         if (typeof deltaContent === "string" && deltaContent.length > 0) {
           content += deltaContent;
-          onToken?.(deltaContent);
+          if (onToken && !suppressingXmlToolCall) {
+            const xmlIdx = deltaContent.indexOf("<tool_call>");
+            if (xmlIdx !== -1) {
+              const prefix = deltaContent.slice(0, xmlIdx);
+              if (prefix) onToken(prefix);
+              suppressingXmlToolCall = true;
+            } else {
+              onToken(deltaContent);
+            }
+          }
         }
         accumulator.push(choice.delta?.tool_calls);
       } catch {
         // Ignore malformed SSE JSON frames from quirky proxies
       }
     }
+  }
+
+  if (streamDone) {
+    await reader.cancel().catch(() => {});
   }
 
   let toolCalls = accumulator.values();

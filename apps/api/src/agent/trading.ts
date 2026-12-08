@@ -493,41 +493,115 @@ export async function closeOpenDemoTrade(
   }
 }
 
+function inferMultiplierFromLongcode(
+  longcode: string,
+  stakeUsd: number,
+  fallback: number
+): number {
+  const m = /multiplied by\s+([0-9]+(?:\.[0-9]+)?)/i.exec(longcode);
+  if (m && stakeUsd > 0) {
+    const notional = Number(m[1]);
+    const derived = Math.round(notional / stakeUsd);
+    if (Number.isFinite(derived) && derived >= 1 && derived <= 1000) {
+      return derived;
+    }
+  }
+  return fallback;
+}
+
 export async function syncOpenDemoTrades(
   store: TradeStorePort = drizzleTradeStore,
   clientFactory: TradingClientFactory = createDefaultTradingClient
 ): Promise<TradeProposal[]> {
   const open = await store.listOpen();
-  if (open.length === 0 || (!isDerivTradingConfigured() && clientFactory === createDefaultTradingClient)) {
-    return open;
+  if (!isDerivTradingConfigured() && clientFactory === createDefaultTradingClient) {
+    return store.listRecent(50);
   }
 
   const client = clientFactory();
-  const synced: TradeProposal[] = [];
+  const limits = readDerivRiskLimits();
+  const nowSec = Math.floor(Date.now() / 1000);
   try {
-    await client.authorize();
+    const auth = await client.authorize();
     for (const trade of open) {
-      if (!trade.derivContractId) {
-        synced.push(trade);
-        continue;
-      }
+      if (!trade.derivContractId) continue;
       try {
         const poc = await client.getOpenContract(trade.derivContractId);
-        const updated = await store.updateById(trade.id, {
+        await store.updateById(trade.id, {
           entrySpot: poc.entrySpot ?? trade.entrySpot,
           exitSpot: poc.isSold ? poc.exitSpot ?? poc.currentSpot : trade.exitSpot,
           pnlUsd: poc.profit,
           status: poc.isSold ? "closed" : "open",
-          updatedAt: Math.floor(Date.now() / 1000),
+          updatedAt: nowSec,
         });
-        if (updated) synced.push(updated);
       } catch {
-        synced.push(trade);
+        // Keep existing local state on transient single-contract lookup error
       }
     }
-    return synced;
+
+    const profitRows = await client.getProfitTable(30, "frxXAUUSD").catch(() => []);
+    if (profitRows.length > 0) {
+      const existing = await store.listRecent(100);
+      const byContractId = new Map<string, TradeProposal>();
+      for (const item of existing) {
+        if (item.derivContractId) {
+          byContractId.set(item.derivContractId, item);
+        }
+      }
+
+      for (const row of profitRows) {
+        const matched = byContractId.get(row.contractId);
+        if (matched) {
+          if (matched.status !== "closed" || matched.pnlUsd !== row.profit) {
+            await store.updateById(matched.id, {
+              pnlUsd: row.profit,
+              status: "closed",
+              updatedAt: row.sellTime || nowSec,
+            });
+          }
+          continue;
+        }
+
+        if (row.contractType !== "MULTUP" && row.contractType !== "MULTDOWN") {
+          continue;
+        }
+
+        const stakeUsd = row.buyPrice > 0 ? Number(row.buyPrice.toFixed(2)) : limits.maxStakeUsd;
+        const record: TradeProposal = {
+          id: `trd_deriv_${row.contractId}`,
+          decisionId: null,
+          sessionId: null,
+          derivAccountId: auth.loginId,
+          isVirtual: auth.isVirtual,
+          contractType: row.contractType,
+          symbol: row.symbol || "frxXAUUSD",
+          stakeUsd,
+          multiplier: inferMultiplierFromLongcode(row.longcode, stakeUsd, limits.defaultMultiplier),
+          stopLossUsd: null,
+          takeProfitUsd: null,
+          proposalId: null,
+          derivContractId: row.contractId,
+          entrySpot: null,
+          exitSpot: null,
+          pnlUsd: row.profit,
+          expectedValueR: null,
+          status: "closed",
+          reason: row.longcode ? row.longcode.slice(0, 500) : "Riwayat Deriv Demo profit_table",
+          createdAt: row.purchaseTime || row.sellTime || nowSec,
+          updatedAt: row.sellTime || row.purchaseTime || nowSec,
+        };
+
+        await store.insert(
+          record,
+          JSON.stringify({ source: "deriv_profit_table", sellPrice: row.sellPrice })
+        );
+        byContractId.set(row.contractId, record);
+      }
+    }
+
+    return store.listRecent(50);
   } catch {
-    return open;
+    return store.listRecent(50);
   } finally {
     client.close();
   }

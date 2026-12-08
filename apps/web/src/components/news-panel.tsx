@@ -1,18 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, RefreshCw, Sparkles } from "lucide-react";
 import {
   ActionButton,
   Badge,
-  DataRow,
+  BentoCard,
   DockBody,
   EmptyNote,
   Footnote,
-  InfoHint,
-  Section,
-  Stat,
-  TabToolbar,
+  KpiCard,
   type Tone,
 } from "./dock-ui";
 
@@ -65,7 +62,7 @@ interface NewsPredictionResult {
 }
 
 const TOPICS = [
-  { id: "", label: "Semua" },
+  { id: "", label: "Semua Topik" },
   { id: "commodities", label: "Emas" },
   { id: "economy_monetary", label: "Bank Sentral" },
   { id: "economy_macro", label: "Inflasi & Makro" },
@@ -73,10 +70,10 @@ const TOPICS = [
 ];
 
 const TOPIC_LABELS: Record<string, string> = {
-  commodities: "Emas",
-  economy_monetary: "Bank Sentral",
-  economy_macro: "Inflasi & Makro",
-  forex: "Dolar USD",
+  commodities: "Commodities",
+  economy_monetary: "Monetary Policy",
+  economy_macro: "Inflation & Macro",
+  forex: "USD / FX",
 };
 
 const BULAN_ID = [
@@ -102,11 +99,11 @@ function sentimentTone(score: number | null | undefined): Tone {
 }
 
 function sentimentBadgeText(score: number | null | undefined): string {
-  if (score == null) return "Netral";
+  if (score == null) return "Neutral";
   const formatted = `${score > 0 ? "+" : ""}${score.toFixed(2)}`;
-  if (score >= 0.05) return `Positif (${formatted})`;
-  if (score <= -0.05) return `Negatif (${formatted})`;
-  return "Netral (0.00)";
+  if (score >= 0.05) return `Bullish ${formatted}`;
+  if (score <= -0.05) return `Bearish ${formatted}`;
+  return `Neutral ${formatted}`;
 }
 
 function signalTone(signal?: string): Tone {
@@ -115,22 +112,14 @@ function signalTone(signal?: string): Tone {
   return "yellow";
 }
 
-function signalLabelId(signal?: string): string {
-  if (signal === "BULLISH") return "Menguat (Bullish)";
-  if (signal === "BEARISH") return "Melemah (Bearish)";
-  return "Datar (Netral)";
-}
-
-function formatWibShort(iso: string | null): string {
-  if (!iso) return "--";
+function formatWibClock(iso: string | null): string {
+  if (!iso) return "--:-- WIB";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
   const wib = new Date(d.getTime() + 7 * 3600_000);
   const day = String(wib.getUTCDate()).padStart(2, "0");
   const mon = BULAN_ID[wib.getUTCMonth()] ?? "";
-  const hhmmWib = wib.toISOString().slice(11, 16);
-  const hhmmUtc = d.toISOString().slice(11, 16);
-  return `${day} ${mon} · ${hhmmWib} WIB (${hhmmUtc} UTC)`;
+  return `${day} ${mon} · ${wib.toISOString().slice(11, 16)} WIB`;
 }
 
 function isRedundantSummary(title: string, summary: string | null): boolean {
@@ -144,8 +133,22 @@ function isRedundantSummary(title: string, summary: string | null): boolean {
   return false;
 }
 
-export function NewsPanel({ livePrice }: { livePrice: number | null }) {
+export function NewsPanel({
+  livePrice,
+  sentimentFilter = "all",
+  onSentimentFilterChange,
+}: {
+  livePrice: number | null;
+  sentimentFilter?: "all" | "bullish" | "bearish" | "neutral";
+  onSentimentFilterChange?: (val: "all" | "bullish" | "bearish" | "neutral") => void;
+}) {
   const [topic, setTopic] = useState("");
+  const [internalSentFilter, setInternalSentFilter] = useState<
+    "all" | "bullish" | "bearish" | "neutral"
+  >("all");
+  const activeSentFilter = onSentimentFilterChange ? sentimentFilter : internalSentFilter;
+  const setSentFilter = onSentimentFilterChange ?? setInternalSentFilter;
+
   const [articles, setArticles] = useState<NewsArticleItem[]>([]);
   const [feedStatus, setFeedStatus] = useState<"loading" | "ok" | "unavailable">("loading");
   const [feedReason, setFeedReason] = useState<string | null>(null);
@@ -163,7 +166,7 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
   const loadNews = useCallback(async (selectedTopic: string, silent = false) => {
     if (!silent) setFeedStatus("loading");
     try {
-      const qs = new URLSearchParams({ limit: "25" });
+      const qs = new URLSearchParams({ limit: "30" });
       if (selectedTopic) qs.set("topic", selectedTopic);
       const res = await fetch(`/api/market/news?${qs.toString()}`, {
         cache: "no-store",
@@ -190,9 +193,9 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
 
   useEffect(() => {
     lastAutoTopIdRef.current = null;
-    loadNews(topic);
+    void loadNews(topic);
     const timer = setInterval(() => {
-      loadNews(topic, true);
+      void loadNews(topic, true);
     }, 60_000);
     return () => clearInterval(timer);
   }, [topic, loadNews]);
@@ -245,9 +248,9 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
       summary: isRedundantSummary(a.title, a.summary) ? "" : (a.summary ?? ""),
       sentiment_score: a.sentimentScore,
     }));
-    submitPredict(
+    void submitPredict(
       { articles: batch },
-      `Ringkasan otomatis ${batch.length} berita terbaru · ${formatWibShort(top.timePublishedUtc)}`
+      `Batch ${batch.length} berita terbaru · ${formatWibClock(top.timePublishedUtc)}`
     );
   }, [articles, submitPredict]);
 
@@ -258,241 +261,365 @@ export function NewsPanel({ livePrice }: { livePrice: number | null }) {
     await submitPredict({ title: cleanTitle, summary: cleanSummary }, "Simulasi artikel pilihan");
   };
 
+  const filteredArticles = useMemo(() => {
+    return articles.filter((art) => {
+      const sc = art.sentimentScore ?? 0;
+      if (activeSentFilter === "bullish") return sc >= 0.05;
+      if (activeSentFilter === "bearish") return sc <= -0.05;
+      if (activeSentFilter === "neutral") return sc > -0.05 && sc < 0.05;
+      return true;
+    });
+  }, [articles, activeSentFilter]);
+
+  const sentimentStats = useMemo(() => {
+    const scored = articles.filter(
+      (a): a is NewsArticleItem & { sentimentScore: number } =>
+        typeof a.sentimentScore === "number" && Number.isFinite(a.sentimentScore)
+    );
+    const avg =
+      scored.length > 0
+        ? scored.reduce((acc, a) => acc + a.sentimentScore, 0) / scored.length
+        : null;
+    const topicCounts = new Map<string, number>();
+    for (const art of articles) {
+      for (const t of art.topics ?? []) {
+        topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1);
+      }
+    }
+    let strongestTopic: string | null = null;
+    let strongestCount = 0;
+    for (const [k, cnt] of topicCounts.entries()) {
+      if (cnt > strongestCount) {
+        strongestTopic = k;
+        strongestCount = cnt;
+      }
+    }
+    return { avg, strongestTopic, strongestCount };
+  }, [articles]);
+
+  const avgText =
+    sentimentStats.avg != null
+      ? `${sentimentStats.avg >= 0 ? "+" : ""}${sentimentStats.avg.toFixed(2)} ${
+          sentimentStats.avg >= 0.05
+            ? "Bullish"
+            : sentimentStats.avg <= -0.05
+            ? "Bearish"
+            : "Neutral"
+        }`
+      : "--";
+
+  const predSignal = predResult?.signal ?? "NEUTRAL";
+  const predScore = predResult?.mean_sentiment_score;
+
   return (
-    <>
-      <TabToolbar
-        title="Berita & Analisis Sentimen"
-        meta={
-          <div className="flex flex-wrap items-center gap-1">
+    <DockBody className="space-y-3">
+      {/* Sub-filter topik + refresh cepat */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex rounded-lg border border-ui-border bg-ui-canvas p-0.5 text-[11px]">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "bullish", label: "Bullish" },
+                { id: "bearish", label: "Bearish" },
+                { id: "neutral", label: "Neutral" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setSentFilter(f.id)}
+                className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                  activeSentFilter === f.id
+                    ? "bg-ui-elevated text-ui-ink"
+                    : "text-ui-ink-secondary hover:text-ui-ink"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex flex-wrap gap-1">
             {TOPICS.map((t) => (
               <button
                 key={t.id || "all"}
+                type="button"
                 onClick={() => setTopic(t.id)}
-                className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                className={`px-2 py-1 text-[11px] font-medium rounded-lg border transition-colors ${
                   topic === t.id
-                    ? "bg-ex-blue text-white"
-                    : "text-ex-muted hover:text-ex-text hover:bg-ex-panel"
+                    ? "bg-ui-elevated border-ui-border text-ui-ink"
+                    : "border-transparent text-ui-ink-secondary hover:text-ui-ink hover:bg-ui-hover/60"
                 }`}
               >
                 {t.label}
               </button>
             ))}
           </div>
-        }
-        actions={
-          <ActionButton onClick={() => loadNews(topic)} title="Muat ulang berita">
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Muat ulang</span>
-          </ActionButton>
-        }
-      />
-      <DockBody>
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-6">
-          {/* Kiri: Daftar Berita */}
-          <Section
-            first
-            label={`Feed berita terbaru (${articles.length})`}
-            subtitle="Daftar artikel pasar emas & makro terbaru dengan label sentimen otomatis."
-            hint="Setiap artikel diberi skor VADER (-1 negatif s.d. +1 positif) dan dikelompokkan ke topik makro terkait (Emas, Bank Sentral, Inflasi, Dolar AS)."
-          >
-            {feedStatus === "loading" ? (
-              <EmptyNote>Memuat berita terbaru...</EmptyNote>
-            ) : feedStatus === "unavailable" ? (
-              <EmptyNote>{feedReason || "Feed berita tidak tersedia."}</EmptyNote>
-            ) : articles.length === 0 ? (
-              <EmptyNote>Belum ada artikel untuk topik ini.</EmptyNote>
-            ) : (
-              <div className="divide-y divide-ex-border/50 max-h-[320px] overflow-y-auto dock-scroll pr-1">
-                {articles.map((art) => {
-                  const showSummary = !isRedundantSummary(art.title, art.summary);
-                  const cleanTopics = (art.topics ?? [])
-                    .map((t) => TOPIC_LABELS[t] ?? t)
-                    .slice(0, 2);
+        </div>
 
-                  return (
-                    <div
-                      key={art.id}
-                      className="py-2.5 flex items-start justify-between gap-3 hover:bg-ex-surface/60 rounded-md px-2 transition-colors"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-ex-muted tabular-nums">
-                          <span>{formatWibShort(art.timePublishedUtc)}</span>
-                          {art.publisher && (
-                            <span className="truncate max-w-[140px] text-ex-text/80">
-                              {art.publisher}
-                            </span>
-                          )}
-                          <Badge
-                            tone={sentimentTone(art.sentimentScore)}
-                            title={
-                              art.sentimentScore != null
-                                ? `Skor VADER teks (-1 s.d. +1): ${art.sentimentScore.toFixed(3)}`
-                                : undefined
-                            }
-                          >
-                            {sentimentBadgeText(art.sentimentScore)}
-                          </Badge>
-                          {cleanTopics.map((topicLabel) => (
-                            <span
-                              key={topicLabel}
-                              className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-ex-muted"
-                            >
-                              {topicLabel}
-                            </span>
-                          ))}
-                        </div>
+        <ActionButton onClick={() => void loadNews(topic)} title="Muat ulang feed berita">
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Live Sync</span>
+        </ActionButton>
+      </div>
 
-                        {(() => {
-                          const safeUrl = safeExternalUrl(art.url);
-                          return safeUrl ? (
-                            <a
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="group inline-flex items-start gap-1 text-xs font-medium text-ex-text hover:text-ex-blue leading-snug select-text break-words transition-colors"
-                            >
-                              <span>{art.title}</span>
-                              <ExternalLink className="w-3 h-3 mt-0.5 shrink-0 opacity-0 group-hover:opacity-80 transition-opacity" />
-                            </a>
-                          ) : (
-                            <p className="text-xs font-medium text-ex-text leading-snug select-text break-words">
-                              {art.title}
-                            </p>
-                          );
-                        })()}
+      {/* 4-Card KPI Strip (Aurum Page 02) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <KpiCard
+          label="MARKET SENTIMENT"
+          aside={<span className="text-[10px] font-mono text-ui-ink-muted">VADER</span>}
+          value={avgText}
+          tone={
+            sentimentStats.avg == null
+              ? "text"
+              : sentimentStats.avg >= 0.05
+              ? "blue"
+              : sentimentStats.avg <= -0.05
+              ? "red"
+              : "text"
+          }
+          sub={articles.length > 0 ? `Rata-rata ${articles.length} headline` : "Menunggu feed"}
+        />
 
-                        {showSummary && art.summary && (
-                          <p className="text-[11px] text-ex-muted line-clamp-2 leading-relaxed select-text">
-                            {art.summary}
-                          </p>
+        <KpiCard
+          label="LIVE ARTICLES"
+          aside={
+            <span
+              className={`w-2 h-2 rounded-full inline-block ${
+                feedStatus === "ok" ? "bg-ui-bull" : "bg-ui-warn"
+              }`}
+            />
+          }
+          value={articles.length}
+          sub="RSS + NewsAPI · Deduplicated"
+        />
+
+        <KpiCard
+          label="4H SENTIMENT MODEL"
+          aside={
+            predResult?.confidence_pct != null ? (
+              <span className="text-[11px] font-mono text-ui-warn">
+                {Math.round(predResult.confidence_pct)}% conf
+              </span>
+            ) : null
+          }
+          value={
+            predResult?.status === "success"
+              ? predSignal === "BULLISH"
+                ? "BULLISH"
+                : predSignal === "BEARISH"
+                ? "BEARISH"
+                : "NEUTRAL"
+              : "--"
+          }
+          tone={signalTone(predSignal)}
+          sub={predResult?.model_champion ?? "VADER & topic classifier"}
+        />
+
+        <KpiCard
+          label="STRONGEST TOPIC"
+          aside={
+            sentimentStats.strongestCount > 0 ? (
+              <span className="text-[11px] font-mono text-ui-bull">
+                {sentimentStats.strongestCount} hit
+              </span>
+            ) : null
+          }
+          value={
+            sentimentStats.strongestTopic
+              ? TOPIC_LABELS[sentimentStats.strongestTopic] ?? sentimentStats.strongestTopic
+              : "--"
+          }
+          sub="Gold catalyst cluster"
+        />
+      </div>
+
+      {/* Main 2-Column Bento */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,0.95fr)] gap-3">
+        {/* Left: Live Curated News Feed */}
+        <BentoCard
+          title="Live Curated News Feed"
+          aside={
+            <span className="text-[11px] font-mono text-ui-ink-muted">
+              URL validated · PostgreSQL
+            </span>
+          }
+        >
+          {feedStatus === "loading" ? (
+            <EmptyNote>Memuat berita terbaru...</EmptyNote>
+          ) : feedStatus === "unavailable" ? (
+            <EmptyNote>{feedReason || "Feed berita tidak tersedia."}</EmptyNote>
+          ) : filteredArticles.length === 0 ? (
+            <EmptyNote>Belum ada artikel yang cocok dengan filter ini.</EmptyNote>
+          ) : (
+            <div className="space-y-2 max-h-[340px] overflow-y-auto dock-scroll pr-1">
+              {filteredArticles.map((art) => {
+                const showSummary = !isRedundantSummary(art.title, art.summary);
+                const safeUrl = safeExternalUrl(art.url);
+
+                return (
+                  <div
+                    key={art.id}
+                    className="rounded-lg border border-ui-border-subtle bg-ui-canvas/60 hover:bg-ui-hover/40 px-3 py-2.5 flex items-center justify-between gap-3 transition-colors"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums text-ui-ink-muted">
+                        <span>{formatWibClock(art.timePublishedUtc)}</span>
+                        {art.publisher && (
+                          <span className="px-1.5 py-0.5 rounded bg-ui-elevated border border-ui-border text-ui-ink-secondary truncate max-w-[120px]">
+                            {art.publisher}
+                          </span>
                         )}
+                        <Badge tone={sentimentTone(art.sentimentScore)}>
+                          {sentimentBadgeText(art.sentimentScore)}
+                        </Badge>
                       </div>
 
-                      <div className="shrink-0 pt-0.5">
-                        <ActionButton
-                          onClick={() => {
-                            const nextSummary = showSummary && art.summary ? art.summary : "";
-                            setTitleInput(art.title);
-                            setSummaryInput(nextSummary);
-                            runPredict(art.title, nextSummary);
-                          }}
-                          title="Analisis sentimen & topik makro artikel ini"
+                      {safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="group inline-flex items-start gap-1 text-xs font-medium text-ui-ink hover:text-ui-bull leading-snug select-text break-words transition-colors"
                         >
-                          Uji
-                        </ActionButton>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Section>
+                          <span>{art.title}</span>
+                          <ExternalLink className="w-3 h-3 mt-0.5 shrink-0 opacity-0 group-hover:opacity-80 transition-opacity" />
+                        </a>
+                      ) : (
+                        <p className="text-xs font-medium text-ui-ink leading-snug select-text break-words">
+                          {art.title}
+                        </p>
+                      )}
 
-          {/* Kanan: Analisis Sentimen & Topik Berita */}
-          <Section
-            first
-            label="Analisis Sentimen & Topik Berita"
-            subtitle="Evaluasi nada berita (positif, negatif, atau netral) serta topik makro yang terpengaruh."
-            hint="Analisis sentimen membaca kata kunci & konteks headline untuk mengukur sentimen pasar, bukan menentukan target harga jangka pendek."
-            className="lg:border-t-0 lg:mt-0 lg:pt-0 lg:border-l lg:border-ex-border lg:pl-6"
-          >
-            <div className="space-y-2.5">
+                      {showSummary && art.summary && (
+                        <p className="text-[11px] text-ui-ink-secondary line-clamp-1 leading-relaxed select-text">
+                          {art.summary}
+                        </p>
+                      )}
+                    </div>
+
+                    <ActionButton
+                      onClick={() => {
+                        const nextSummary = showSummary && art.summary ? art.summary : "";
+                        setTitleInput(art.title);
+                        setSummaryInput(nextSummary);
+                        void runPredict(art.title, nextSummary);
+                      }}
+                      title="Simulasikan dampak berita ini"
+                    >
+                      Simulate
+                    </ActionButton>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </BentoCard>
+
+        {/* Right: Custom Impact Simulator */}
+        <BentoCard
+          title="Custom Impact Simulator"
+          aside={
+            <span className="text-[10px] font-mono text-ui-ink-muted">POST /predict-news</span>
+          }
+        >
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-[10px] font-semibold uppercase tracking-wider text-ui-ink-muted block">
+                Headline
+              </label>
               <input
                 type="text"
                 value={titleInput}
                 onChange={(e) => setTitleInput(e.target.value)}
-                placeholder="Tulis judul berita atau klik 'Uji' di daftar..."
-                className="w-full rounded-md bg-ex-bg border border-ex-border px-3 py-2 text-xs text-ex-text placeholder:text-ex-muted/70 focus:outline-none focus:border-ex-blue select-text"
+                placeholder="Tulis judul berita atau klik 'Simulate'..."
+                className="w-full rounded-lg bg-ui-canvas border border-ui-border px-3 py-2 text-xs text-ui-ink placeholder:text-ui-ink-muted focus:outline-none focus:border-ui-ink-secondary select-text"
               />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[10px] font-semibold uppercase tracking-wider text-ui-ink-muted block">
+                Optional Summary
+              </label>
               <textarea
                 rows={2}
                 value={summaryInput}
                 onChange={(e) => setSummaryInput(e.target.value)}
-                placeholder="Ringkasan isi berita (opsional)..."
-                className="w-full rounded-md bg-ex-bg border border-ex-border px-3 py-2 text-xs text-ex-text placeholder:text-ex-muted/70 focus:outline-none focus:border-ex-blue select-text resize-none"
+                placeholder="Ringkasan konteks makro (opsional)..."
+                className="w-full rounded-lg bg-ui-canvas border border-ui-border px-3 py-2 text-xs text-ui-ink placeholder:text-ui-ink-muted focus:outline-none focus:border-ui-ink-secondary select-text resize-none"
               />
-              <div className="flex items-center justify-between gap-2">
-                <ActionButton
-                  variant="primary"
-                  disabled={predicting || (!titleInput.trim() && !summaryInput.trim())}
-                  onClick={() => runPredict(titleInput, summaryInput)}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{predicting ? "Menganalisis..." : "Analisis Sentimen"}</span>
-                </ActionButton>
-                <span className="text-[11px] text-ex-muted">
-                  {livePrice != null ? `Spot: $${livePrice.toFixed(2)} · ` : ""}VADER &amp; topik makro
-                </span>
-              </div>
             </div>
 
+            <button
+              type="button"
+              disabled={predicting || (!titleInput.trim() && !summaryInput.trim())}
+              onClick={() => void runPredict(titleInput, summaryInput)}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-ui-accent-bg text-ui-accent-ink py-2 px-3 text-xs font-semibold hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{predicting ? "Analyzing..." : "Analyze Sentiment & Impact"}</span>
+            </button>
+
             {predResult && (
-              <div className="mt-4 pt-4 border-t border-ex-border">
+              <div className="rounded-lg border border-ui-border bg-ui-canvas/70 p-3 space-y-2">
                 {predSourceNote && (
-                  <div className="mb-2 text-[11px] text-ex-muted">{predSourceNote}</div>
+                  <div className="text-[10px] text-ui-ink-muted truncate">{predSourceNote}</div>
                 )}
                 {predResult.status === "success" ? (
-                  <div className="space-y-3">
-                    {(() => {
-                      const sc = predResult.mean_sentiment_score ?? 0;
-                      const sentSignal =
-                        sc >= 0.05 ? "BULLISH" : sc <= -0.05 ? "BEARISH" : "NEUTRAL";
-                      const sentHeadline =
-                        sc >= 0.05
-                          ? "Sentimen Positif (Mendukung Emas)"
-                          : sc <= -0.05
-                          ? "Sentimen Negatif (Menekan Emas)"
-                          : "Sentimen Netral";
-                      return (
-                        <Stat
-                          label="Hasil Analisis Sentimen Berita"
-                          value={sentHeadline}
-                          tone={signalTone(sentSignal)}
-                          size="xl"
-                          sub={`Nada teks berbasis leksikon VADER & deteksi topik makro (${predResult.confidence_pct != null ? `kekuatan sinyal ${predResult.confidence_pct}%` : "analisis teks"}).`}
-                        />
-                      );
-                    })()}
-                    <div>
-                      <DataRow
-                        label={
-                          <span className="inline-flex items-center gap-1">
-                            <span>Skor sentimen rata-rata (VADER)</span>
-                            <InfoHint
-                              title="Skor Sentimen VADER"
-                              text="Rentang -1,00 (sangat negatif) hingga +1,00 (sangat positif). Nilai di atas +0,05 condong mendukung emas, di bawah -0,05 menekan emas."
-                            />
-                          </span>
-                        }
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ui-ink-muted">
+                        Estimated Sentiment
+                      </span>
+                      <Badge tone={signalTone(predResult.signal)}>
+                        {predResult.signal ?? "NEUTRAL"}
+                      </Badge>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span
+                        className={`text-lg font-semibold font-mono tabular-nums ${
+                          predScore != null && predScore >= 0.05
+                            ? "text-ui-bull"
+                            : predScore != null && predScore <= -0.05
+                            ? "text-ui-bear"
+                            : "text-ui-ink"
+                        }`}
                       >
-                        {predResult.mean_sentiment_score != null
-                          ? `${predResult.mean_sentiment_score >= 0 ? "+" : ""}${predResult.mean_sentiment_score.toFixed(3)}`
-                          : "n/a"}
-                      </DataRow>
-                      <DataRow label="Topik makro terdeteksi">
+                        {predScore != null
+                          ? `VADER ${predScore >= 0 ? "+" : ""}${predScore.toFixed(3)}`
+                          : predResult.sentiment_label ?? "Neutral"}
+                      </span>
+                      {predResult.confidence_pct != null && (
+                        <span className="text-xs font-mono text-ui-ink-secondary">
+                          Conf {Math.round(predResult.confidence_pct)}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-ui-ink-secondary">
+                      Topics:{" "}
+                      <span className="text-ui-ink">
                         {predResult.matched_topics && predResult.matched_topics.length > 0
                           ? predResult.matched_topics
                               .map((t) => TOPIC_LABELS[t] ?? t)
                               .join(", ")
-                          : "Umum"}
-                      </DataRow>
-                      <DataRow label="Klasifikasi berita vs arah pasar">
-                        {predResult.sentiment_label ?? signalLabelId(predResult.signal)}
-                      </DataRow>
+                          : "General Macro"}
+                      </span>
                     </div>
-                    <Footnote>
-                      Sentimen berita berfungsi sebagai konteks tambahan di luar rilis data makro utama dan bukan saran transaksi otomatis.
-                    </Footnote>
-                  </div>
+                  </>
                 ) : (
-                  <EmptyNote>{predResult.reason ?? "Analisis sentimen belum tersedia."}</EmptyNote>
+                  <EmptyNote>{predResult.reason ?? "Analisis belum tersedia."}</EmptyNote>
                 )}
               </div>
             )}
-          </Section>
-        </div>
-      </DockBody>
-    </>
+          </div>
+        </BentoCard>
+      </div>
+
+      <Footnote>
+        Skor sentimen VADER membantu membaca nada headline (-1 s/d +1) sebagai konteks tambahan; dampak terkuat XAU/USD tetap berasal dari rilis data makro terkalender.
+      </Footnote>
+    </DockBody>
   );
 }
 

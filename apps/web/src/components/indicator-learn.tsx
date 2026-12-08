@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Badge } from "./dock-ui";
+import { Badge, BentoCard, DockBody, Footnote } from "./dock-ui";
 import { INDICATORS, type IndicatorKey } from "../lib/indicators";
 
 type GuideCategory = "all" | "prediction" | "macro" | "indicators" | "validation";
@@ -18,218 +18,125 @@ interface GuideCard {
 }
 
 const CATEGORIES: Array<{ id: GuideCategory; label: string }> = [
-  { id: "all", label: "Semua" },
-  { id: "prediction", label: "Prediksi Stage 1 & 2" },
-  { id: "macro", label: "Variabel Makro & Pasar" },
-  { id: "indicators", label: "Indikator Grafik" },
-  { id: "validation", label: "Validasi Model (OOS)" },
+  { id: "all", label: "All" },
+  { id: "prediction", label: "AI Model" },
+  { id: "macro", label: "Macro & Units" },
+  { id: "indicators", label: "Chart & Indicators" },
+  { id: "validation", label: "OOS Validation" },
 ];
 
 const GUIDE_CARDS: GuideCard[] = [
-  // 1. Prediksi Stage 1 & 2
   {
     id: "stage-1",
     category: "prediction",
-    title: "Stage 1 · Proyeksi Data Ekonomi",
+    title: "Stage 1 · Macro Release",
     subtitle: "Model Makro AI (Sebab)",
-    apa: "Tahap pertama memprediksi angka atau keputusan ekonomi AS sebelum data resmi diumumkan (misalnya suku bunga FOMC, inflasi CPI/PCE, atau tenaga kerja NFP).",
+    apa: "Tahap pertama memprediksi angka NFP, CPI, Core PCE, atau probabilitas Cut/Hold/Hike FOMC sebelum jadwal rilis resmi AS.",
     caraBaca:
-      "Bandingkan angka proyeksi utama (P50) dengan angka periode sebelumnya (prev). Untuk FOMC, lihat persentase peluang Cut / Hold / Hike yang mencerminkan arah keputusan bank sentral.",
+      "Bandingkan proyeksi P50 dengan periode sebelumnya (prev). Untuk FOMC, perhatikan persentase peluang Cut / Hold / Hike.",
     catatan:
-      "Stage 1 berbicara soal angka ekonomi AS, bukan harga emas langsung. Dampaknya ke harga emas dihitung di Stage 2.",
+      "Stage 1 berbicara tentang indikator ekonomi AS, sedangkan dampaknya ke harga emas dihitung di Stage 2.",
   },
   {
     id: "stage-2",
     category: "prediction",
-    title: "Stage 2 · Proyeksi Dampak XAU/USD",
+    title: "Stage 2 · Dampak XAU/USD",
     subtitle: "Model Respons Emas (Akibat)",
-    apa: "Tahap kedua menerjemahkan probabilitas & angka Stage 1 menjadi perkiraan perubahan harga emas XAU/USD saat jam pengumuman rilis (dalam $ dan pips; 10 pips = $1).",
+    apa: "Mengestimasi rentang ayunan 1 jam (High–Low) serta pita risiko P10–P90 perubahan harga emas saat jam pengumuman rilis.",
     caraBaca:
-      "Angka ΔXAU P50 adalah rata-rata berbobot dari 3 skenario rilis (Hawkish, Sesuai/Hold, Dovish) dikalikan peluangnya masing-masing.",
+      "Angka ΔXAU P50 adalah rata-rata berbobot dari 3 skenario rilis (Hawkish, Hold/Sesuai, Dovish).",
     catatan:
-      "Target terjangkar dihitung dari harga live saat ini ditambah ΔXAU P50 agar tetap sinkron dengan pergerakan spot di grafik.",
-  },
-  {
-    id: "quantiles-p10-p50-p90",
-    category: "prediction",
-    title: "Kuantil P10 · P50 · P90",
-    subtitle: "Estimasi Utama vs Rentang Ketidakpastian",
-    apa: "Tiga titik persentil dari distribusi prediksi model regresi kuantil: P50 (nilai tengah), P10 (batas bawah pesimistis), dan P90 (batas atas optimistis).",
-    caraBaca:
-      "P50 adalah skenario pusat paling representatif. Jarak antara P10 hingga P90 membentuk pita keyakinan 80% — makin lebar jaraknya, makin tinggi ketidakpastian pasar.",
-    catatan:
-      "P10–P90 pada Stage 2 adalah batas risiko perubahan arah bersih (close vs pra-rilis), bukan lebar ayunan high–low.",
-  },
-  {
-    id: "range-vs-p10-p90",
-    category: "prediction",
-    title: "Rentang Ayunan 1 Jam vs P10–P90",
-    subtitle: "Lebar Gejolak Harga Saat Rilis",
-    apa: "Rentang ayunan 1 jam adalah estimasi total jarak tertinggi ke terendah (High–Low) candle XAU/USD selama 1 jam pengumuman berita.",
-    caraBaca:
-      "Meski arah bersih (P50) kecil/netral (mis. +$0,80), harga emas sering menyapu atas-bawah selebar rentang ayunan ($20–$32 / 200–320p) sebelum menetap.",
-    catatan:
-      "Gunakan Rentang Ayunan untuk mengantisipasi jarak Stop Loss atau volatilitas dua arah saat detik-detik rilis berita.",
-  },
-  {
-    id: "volatility-regime",
-    category: "prediction",
-    title: "Regime Volatilitas (TINGGI / NORMAL / RENDAH)",
-    subtitle: "Skala Seragam Lintas 4 Event",
-    apa: "Klasifikasi seberapa besar potensi ayunan 1 jam suatu event dibanding distribusi historis gabungan keempat event makro (FOMC, CPI, Core PCE, NFP).",
-    caraBaca:
-      "TINGGI berada di sepertiga atas historis lintas event (umumnya FOMC & NFP >260 pips); NORMAL di sepertiga tengah; RENDAH di sepertiga bawah.",
-    catatan:
-      "Karena skalanya seragam antar-event, event dengan rentang gerak lebih besar tidak lagi berlabel lebih rendah dari event yang lebih tenang.",
+      "10 pips = $1.00 / troy oz. Target terjangkar dihitung dari harga live saat ini ditambah proyeksi ΔXAU P50.",
   },
   {
     id: "macro-theory-vs-ai",
     category: "prediction",
-    title: "Teori Makro vs Empiris AI (Efek Priced-In)",
-    subtitle: "Alasan Arah Bisa Sepakat atau Berbeda",
-    apa: "Perbandingan dua sudut pandang: arah baku teori makro (data AS kuat/hawkish menekan emas) melawan pola nyata yang dipelajari AI dari data historis.",
+    title: "Efek Priced-In",
+    subtitle: "Mengapa Teori Makro & Empiris AI Bisa Berbeda",
+    apa: "Saat konsensus pasar sudah 90%+ terserap sebelum rilis, harga emas kerap sudah turun lebih dulu lalu berbalik memantul (whipsaw 2 arah) saat pengumuman keluar.",
     caraBaca:
-      "Status 'Teori & AI Sepakat' (seperti CPI/NFP) berarti pola historis cocok dengan teori. Status 'Efek Priced-In' (mis. FOMC) menandakan pasar kerap sudah menurunkan emas sebelum rilis, lalu memantul naik saat pengumuman.",
+      "Status 'Teori & AI Sepakat' menandakan reaksi searah teori baku. Status 'Priced-In · Rawan 2 arah' mengingatkan tingginya risiko sapuan sumbu atas-bawah.",
     catatan:
-      "Saat berstatus Efek Priced-In, AI Agent otomatis memoderasi skor pilar event agar lebih berhati-hati terhadap whipsaw dua arah.",
+      "Saat kondisi divergen, AI Agent otomatis memoderasi skor pilar event untuk menjaga risiko.",
   },
-  {
-    id: "slope-and-saliency",
-    category: "prediction",
-    title: "Slope DL (p/1σ) & Saliensi Point-in-Time",
-    subtitle: "Sensitivitas & Faktor Pendorong Prediksi",
-    apa: "Slope DL mengukur berapa pips proyeksi emas berubah tiap kenaikan kejutan hawkish +1 standar deviasi (1σ). Saliensi menunjukkan fitur pra-rilis paling berpengaruh di Stage 1.",
-    caraBaca:
-      "Slope negatif (mis. -20p/1σ) berarti kejutan hawkish mendorong emas turun. Kontribusi positif/negatif di Saliensi menandakan faktor mana yang mengerek atau menahan proyeksi.",
-    catatan:
-      "Seluruh fitur Saliensi mematuhi aturan Point-in-Time (hanya data yang sudah terbit sebelum jadwal rilis).",
-  },
-
-  // 2. Variabel Makro & Pasar
   {
     id: "fomc-and-bps",
     category: "macro",
-    title: "FOMC & Satuan bps (Basis Points)",
-    subtitle: "Suku Bunga Bank Sentral AS (The Fed)",
-    apa: "FOMC menetapkan suku bunga acuan AS (Federal Funds Rate). 100 bps = 1,00% (jadi +25 bps = kenaikan +0,25%).",
+    title: "bps (basis points)",
+    subtitle: "Satuan Perubahan Suku Bunga",
+    apa: "1 bps = 0.01% (100 bps = 1.00%). Kenaikan suku bunga +25 bps setara dengan +0.25%.",
     caraBaca:
-      "Cut = pangkas bunga (-25 bps), Hold = tahan tetap (0 bps), Hike = naikkan bunga (+25 bps). Proyeksi misal +10,2 bps adalah nilai ekspektasi dari pembobotan peluang Hike/Hold/Cut.",
+      "Angka proyeksi FOMC seperti +12.9 bps merupakan nilai ekspektasi berbobot dari peluang Hike (+25 bps), Hold (0 bps), dan Cut (-25 bps).",
     catatan:
-      "Selain keputusan suku bunga utama, pernyataan proyeksi ekonomi (dot plot) dan konferensi pers 30 menit setelahnya sering memicu ayunan kedua.",
+      "Konferensi pers The Fed & dot plot 30 menit setelah keputusan sering memicu gelombang volatilitas lanjutan.",
+  },
+  {
+    id: "pips-vs-usd",
+    category: "macro",
+    title: "Pips vs USD (XAU)",
+    subtitle: "Konversi Jarak Harga Emas",
+    apa: "Pada instrumen XAU/USD di platform ini, 10 pips setara $1.00 per troy ounce (1 pip = $0.10).",
+    caraBaca:
+      "Rentang ayunan ~$29.1 berarti pergerakan sekitar 291 pips dari harga terendah ke tertinggi selama 1 jam rilis.",
+    catatan:
+      "Gunakan konversi ini untuk mengukur jarak Stop Loss dan Take Profit yang realistis terhadap volatilitas event.",
   },
   {
     id: "inflation-cpi-pce-ppi",
     category: "macro",
-    title: "CPI, Core PCE, PPI & Arti m/m · y/y",
-    subtitle: "Indikator Inflasi Konsumen & Produsen AS",
-    apa: "CPI mengukur inflasi konsumen; Core CPI/PCE mengeluarkan harga pangan & energi yang bergejolak; PPI mengukur harga di tingkat produsen. m/m = bulanan, y/y = tahunan.",
+    title: "CPI m/m vs y/y",
+    subtitle: "Inflasi Bulanan & Tahunan AS",
+    apa: "m/m mengukur perubahan inflasi dari bulan lalu (momentum jangka pendek); y/y membandingkan terhadap bulan yang sama tahun lalu (acuan target 2% The Fed).",
     caraBaca:
-      "m/m menunjukkan tekanan harga terbaru dari bulan lalu. y/y membandingkan harga terhadap bulan sama tahun lalu (acuan target inflasi The Fed sebesar 2%).",
+      "Data inflasi aktual di atas konsensus berpotensi membuat The Fed lebih hawkish sehingga menekan harga emas secara teori makro.",
     catatan:
-      "Inflasi yang lebih panas dari perkiraan meningkatkan peluang The Fed bersikap ketat (hawkish) sehingga berpotensi menekan harga emas.",
-  },
-  {
-    id: "labor-nfp-unrate-wage",
-    category: "macro",
-    title: "NFP, Tingkat Pengangguran & Pertumbuhan Upah",
-    subtitle: "Kesehatan Pasar Tenaga Kerja AS",
-    apa: "NFP mencatat tambahan pekerjaan baru non-pertanian (dalam ribuan/K); UNRATE mencatat persentase pengangguran; Wage m/m & y/y melacak kenaikan upah per jam.",
-    caraBaca:
-      "NFP tinggi + pengangguran rendah + upah naik cepat menandakan ekonomi panas (mendukung USD, cenderung menekan XAU/USD secara teori makro).",
-    catatan:
-      "Revisi data NFP bulan sebelumnya sering membuat reaksi emas berbalik arah meski angka utama sesuai ekspektasi.",
-  },
-  {
-    id: "fedwatch-us2y",
-    category: "macro",
-    title: "CME FedWatch (ZQ=F), US 2Y & Kurva 2s10s",
-    subtitle: "Ekspektasi Suku Bunga Berbasis Harga Pasar",
-    apa: "ZQ=F adalah kontrak berjangka suku bunga The Fed di bursa CME; US 2Y adalah imbal hasil obligasi AS 2 tahun; 2s10s adalah selisih yield 10Y dikurangi 2Y.",
-    caraBaca:
-      "Angka CME FedWatch mencerminkan taruhan uang nyata pelaku pasar berjangka, sehingga bisa berbeda dengan probabilitas model AI historis di bagian atas Stage 1.",
-    catatan:
-      "US 2Y sangat sensitif terhadap ekspektasi FOMC berikutnya — kenaikan tajam US 2Y umumnya memperkuat Dolar AS dan menekan XAU/USD.",
+      "Core CPI & Core PCE mengeluarkan komponen pangan dan energi agar tren inflasi inti terlihat lebih bersih.",
   },
   {
     id: "surprise-cot-vader",
     category: "macro",
-    title: "Kejutan (σ), CFTC COT & Skor Sentimen VADER",
-    subtitle: "Parameter Tab Studi Event, Laporan & Berita",
-    apa: "Kejutan (σ) mengukur penyimpangan rilis aktual terhadap acuan dalam standar deviasi. CFTC COT melacak kontrak beli (Long) vs jual (Short) institusi besar. VADER menilai nada berita (-1 s.d. +1).",
+    title: "COT Net Position",
+    subtitle: "Posisi Spekulan Institusi (CFTC)",
+    apa: "Laporan mingguan CFTC yang mencatat selisih kontrak beli (Long) dikurangi jual (Short) pelaku Non-Commercial besar di pasar futures emas AS.",
     caraBaca:
-      "Deviasi > ±1,5σ tergolong kejutan besar; COT Net positif menandakan posisi bersih beli institusional; skor VADER ≥ +0,05 condong mendukung narasi emas positif.",
+      "Net positif menandakan institusi dominan memegang kontrak beli. Jika persentase Long ekstrem (>75%), pasar rawan profit-taking mendadak saat kejutan hawkish.",
     catatan:
-      "Sentimen berita berfungsi sebagai konteks pendukung, bukan pemicu utama sebesar rilis data makro jadwal resmi.",
+      "Rilis laporan mingguan tersedia di tab Daily Report.",
   },
-
-  // 3. Indikator Grafik
   {
     id: "ind-ma",
     category: "indicators",
     indicatorKey: "ma",
-    title: INDICATORS.ma.label,
-    apa: "Rata-rata harga penutupan 20 candle terakhir untuk melihat arah tren jangka pendek dengan garis halus.",
+    title: "MA20 & BB20",
+    subtitle: "Tren Jangka Menengah & Volatilitas",
+    apa: "MA20 menghaluskan tren 20 candle terakhir; Bollinger Bands (BB20) mengukur pelebaran atau penyempitan volatilitas ±2 standar deviasi.",
     caraBaca:
-      "Harga di atas garis MA 20 umumnya mencerminkan bias beli, sedangkan di bawahnya menunjukkan tekanan jual.",
+      "Pita BB menyempit menandakan fase akumulasi sebelum breakout; harga di atas MA20 mencerminkan bias naik.",
     catatan:
-      "Hindari memakainya sebagai sinyal tunggal saat pasar datar (sideways), karena harga akan sering menembus garis bolak-balik.",
-  },
-  {
-    id: "ind-bb",
-    category: "indicators",
-    indicatorKey: "bb",
-    title: INDICATORS.bb.label,
-    apa: "Tiga pita di sekitar MA 20 yang melebar atau menyempit mengikuti dua standar deviasi volatilitas harga.",
-    caraBaca:
-      "Pita menyempit menandakan fase tenang sebelum pergerakan besar; pita melebar menandakan volatilitas sedang tinggi.",
-    catatan:
-      "Jangan langsung melawan arah hanya karena harga menyentuh pita atas/bawah. Saat tren kuat, harga bisa terus menempel di tepi pita.",
+      "Aktifkan lewat menu Indikator di bilah atas.",
   },
   {
     id: "ind-rsi",
     category: "indicators",
     indicatorKey: "rsi",
-    title: INDICATORS.rsi.label,
-    apa: "Mengukur kekuatan momentum naik dibanding turun selama 14 candle terakhir pada skala 0 hingga 100.",
+    title: "RSI (14)",
+    subtitle: "Indikator Momentum 0–100",
+    apa: "Mengukur kekuatan dorongan naik dibanding turun selama 14 candle terakhir.",
     caraBaca:
-      "Di atas 70 menandakan area jenuh beli (overbought), sedangkan di bawah 30 menandakan area jenuh jual (oversold).",
+      "Area >70 menandakan jenuh beli (overbought) dan <30 menandakan jenuh jual (oversold).",
     catatan:
-      "Jangan menganggap RSI di bawah 30 pasti langsung memantul naik. Pada tren turun kuat, RSI bisa bertahan lama di area rendah.",
+      "Saat tren makro sangat kuat, RSI dapat bertahan lama di area ekstrem.",
   },
-
-  // 4. Validasi Model (OOS)
   {
     id: "walk-forward-oos",
     category: "validation",
-    title: "Validasi Walk-Forward OOS (4 Fold)",
-    subtitle: "Uji Ketahanan Model Tanpa Mengintip Masa Depan",
-    apa: "Metode pengujian berurutan waktu (Expanding Window): model dilatih hanya pada data masa lalu (Train/Val) lalu diuji pada data masa depan yang belum pernah dilihat (OOS Test).",
+    title: "Walk-Forward OOS & Archive",
+    subtitle: "Uji Ketahanan Tanpa Mengintip Masa Depan",
+    apa: "Model dilatih berurutan hanya menggunakan data sebelum tiap rilis, lalu diuji di periode berikutnya yang belum pernah terlihat.",
     caraBaca:
-      "Konsistensi nilai di keempat Fold membuktikan performa model bukan kebetulan pada satu periode waktu tertentu saja.",
+      "Brier Score/MAE di bawah baseline, Interval 80% mendekati 80%, dan Range Rank IC positif tinggi menandakan model terkalibrasi baik.",
     catatan:
-      "Arsitektur terbaik di tiap event (LSTM, GRU, atau Temporal Transformer) dipilih otomatis berdasarkan skor OOS Walk-Forward.",
-  },
-  {
-    id: "brier-and-mae",
-    category: "validation",
-    title: "Akurasi OOS, Brier Score & Skill MAE",
-    subtitle: "Ukuran Ketepatan Stage 1",
-    apa: "MAE adalah rata-rata selisih absolut prediksi vs aktual (untuk CPI/PCE/NFP). Brier Score mengukur ketajaman probabilitas FOMC (Cut/Hold/Hike).",
-    caraBaca:
-      "Makin kecil Brier atau MAE dibanding Baseline, makin akurat model. Skill MAE positif (+) menandakan model mengalahkan tebakan standar periode lalu.",
-    catatan:
-      "Badge Edge OOS (Kuat / Moderat / Lemah / Setara Baseline) langsung menentukan bobot pengaruh model ini di AI Agent.",
-  },
-  {
-    id: "cov80-and-rankic",
-    category: "validation",
-    title: "Cakupan P10–P90 (Cov80) & Range Rank IC",
-    subtitle: "Ukuran Kalibrasi Ketidakpastian & Volatilitas",
-    apa: "Cov80 mengukur berapa persen angka aktual yang benar-benar jatuh di dalam pita P10–P90. Range Rank IC mengukur ketepatan model mengurutkan event tenang vs event bergejolak.",
-    caraBaca:
-      "Cov80 idealnya mendekati 80%. Range Rank IC positif tinggi (> 0,40) menandakan model andal memprediksi kapan emas bergerak lebar.",
-    catatan:
-      "Seluruh pasangan prediksi vs aktual historis dan live dapat diaudit lewat tombol Unduh CSV di bagian Detail Validasi.",
+      "Detail lengkap beserta arsip permanen Prediksi vs Aktual tersedia di tombol Model Diagnostics pada tab Event Prediction.",
   },
 ];
 
@@ -238,100 +145,194 @@ export function IndicatorLearnPanel({ active }: { active: Record<IndicatorKey, b
 
   const filtered = GUIDE_CARDS.filter(
     (c) => selectedCat === "all" || c.category === selectedCat
-  ).sort((a, b) => {
-    const aAct = a.indicatorKey ? Number(active[a.indicatorKey]) : 0;
-    const bAct = b.indicatorKey ? Number(active[b.indicatorKey]) : 0;
-    return bAct - aAct;
-  });
+  );
 
   return (
-    <div className="space-y-4">
+    <DockBody className="space-y-3">
+      {/* Filter Pills */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-ui-border bg-ui-canvas p-0.5">
           {CATEGORIES.map((cat) => {
-            const count =
-              cat.id === "all"
-                ? GUIDE_CARDS.length
-                : GUIDE_CARDS.filter((c) => c.category === cat.id).length;
             const isSel = selectedCat === cat.id;
             return (
               <button
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCat(cat.id)}
-                className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors ${
                   isSel
-                    ? "bg-ex-blue text-white"
-                    : "bg-ex-panel/70 text-ex-muted hover:text-ex-text hover:bg-ex-panel"
+                    ? "bg-ui-elevated text-ui-ink"
+                    : "text-ui-ink-secondary hover:text-ui-ink"
                 }`}
               >
-                <span>{cat.label}</span>
-                <span className={`text-[10px] ${isSel ? "text-white/85" : "text-ex-muted/75"}`}>
-                  {count}
-                </span>
+                {cat.label}
               </button>
             );
           })}
         </div>
-        <span className="text-[11px] text-ex-muted">
-          Klik ikon <strong className="text-ex-text">?</strong> di panel manapun atau cari istilahnya di sini.
+
+        <span className="text-[11px] text-ui-ink-secondary">
+          Panduan ringkas istilah &amp; cara baca terminal Aurum
         </span>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {filtered.map((card) => {
-          const isActive = card.indicatorKey ? Boolean(active[card.indicatorKey]) : false;
-          const catLabel = CATEGORIES.find((c) => c.id === card.category)?.label;
-          return (
-            <div
-              key={card.id}
-              className={`rounded-lg border p-4 space-y-2.5 transition-colors ${
-                isActive
-                  ? "border-ex-blue/40 bg-ex-surface"
-                  : "border-ex-border bg-ex-surface/60"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {card.indicatorKey ? (
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: INDICATORS[card.indicatorKey].color }}
-                      />
-                    ) : null}
-                    <h4 className="text-xs font-semibold text-ex-text leading-snug">
-                      {card.title}
-                    </h4>
-                  </div>
-                  {card.subtitle ? (
-                    <div className="text-[10px] text-ex-muted mt-0.5">{card.subtitle}</div>
-                  ) : null}
-                </div>
-                {isActive ? (
-                  <Badge tone="blue">Aktif di grafik</Badge>
-                ) : catLabel ? (
-                  <Badge tone="muted">{catLabel}</Badge>
-                ) : null}
+      {/* Default "All" view: OpenPencil Page 07 3-Column Bento Guide */}
+      {selectedCat === "all" ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          {/* Column 1: Prediksi 2-Tahap */}
+          <BentoCard title="1 · Prediksi 2-Tahap">
+            <div className="space-y-2.5">
+              <div className="rounded-lg border border-ui-border-subtle bg-ui-canvas/60 p-3 space-y-1">
+                <div className="text-xs font-semibold text-ui-ink">Stage 1 · Macro Release</div>
+                <p className="text-[11px] text-ui-ink-secondary leading-relaxed">
+                  Memprediksi angka NFP, CPI, PCE, atau probabilitas Cut/Hold/Hike FOMC sebelum jadwal rilis.
+                </p>
               </div>
-
-              <div className="space-y-1">
-                <div className="text-[11px] font-medium text-ex-muted">Pengertian</div>
-                <p className="text-xs leading-relaxed text-ex-text/90">{card.apa}</p>
+              <div className="rounded-lg border border-ui-border-subtle bg-ui-canvas/60 p-3 space-y-1">
+                <div className="text-xs font-semibold text-ui-ink">Stage 2 · Dampak XAU/USD</div>
+                <p className="text-[11px] text-ui-ink-secondary leading-relaxed">
+                  Mengestimasi rentang ayunan 1 jam (High–Low) serta pita risiko P10–P90 harga emas.
+                </p>
               </div>
-              <div className="space-y-1">
-                <div className="text-[11px] font-medium text-ex-muted">Cara membaca</div>
-                <p className="text-xs leading-relaxed text-ex-text/90">{card.caraBaca}</p>
-              </div>
-              <div className="space-y-1">
-                <div className="text-[11px] font-medium text-ex-muted">Catatan penting</div>
-                <p className="text-xs leading-relaxed text-ex-muted">{card.catatan}</p>
+              <div className="rounded-lg border border-ui-warn-border bg-ui-warn-bg/50 p-3 space-y-1">
+                <div className="text-xs font-semibold text-ui-warn">Efek Priced-In</div>
+                <p className="text-[11px] text-ui-ink-secondary leading-relaxed">
+                  Saat konsensus sudah 90%+ terserap, harga sering bergerak berlawanan atau whipsaw 2 arah saat rilis.
+                </p>
               </div>
             </div>
-          );
-        })}
-      </div>
-    </div>
+          </BentoCard>
+
+          {/* Column 2: Satuan & Glosarium */}
+          <BentoCard title="2 · Satuan &amp; Glosarium">
+            <div className="divide-y divide-ui-border-subtle">
+              {[
+                {
+                  term: "bps (basis points)",
+                  desc: "1 bps = 0.01% · 25 bps = 0.25% (satuan suku bunga FOMC)",
+                },
+                {
+                  term: "Pips vs USD (XAU)",
+                  desc: "10 pips = $1.00 / troy oz (mis. ~291p = ~$29.1)",
+                },
+                {
+                  term: "P10 / P50 / P90",
+                  desc: "Batas bawah, median utama, dan batas atas (pita risiko 80%)",
+                },
+                {
+                  term: "CPI m/m vs y/y",
+                  desc: "Perubahan bulanan vs tahunan terhadap tahun lalu",
+                },
+                {
+                  term: "COT Net Position",
+                  desc: "Posisi bersih kontrak Long − Short spekulan Non-Commercial",
+                },
+              ].map((item) => (
+                <div key={item.term} className="py-2 first:pt-0 last:pb-0 space-y-0.5">
+                  <div className="text-xs font-semibold text-ui-ink">{item.term}</div>
+                  <div className="text-[11px] text-ui-ink-secondary leading-snug">{item.desc}</div>
+                </div>
+              ))}
+            </div>
+          </BentoCard>
+
+          {/* Column 3: Indikator & Chart */}
+          <BentoCard title="3 · Indikator &amp; Chart">
+            <div className="space-y-2.5">
+              <div className="rounded-lg border border-ui-border-subtle bg-ui-canvas/60 p-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ui-ink">MA20 &amp; Bollinger Bands</span>
+                  {(active.ma || active.bb) && <Badge tone="blue">Active</Badge>}
+                </div>
+                <p className="text-[11px] text-ui-ink-secondary leading-relaxed">
+                  Mengukur arah tren jangka menengah serta pelebaran/penyempitan volatilitas sebelum rilis berita.
+                </p>
+              </div>
+              <div className="rounded-lg border border-ui-border-subtle bg-ui-canvas/60 p-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ui-ink">RSI (14)</span>
+                  {active.rsi && <Badge tone="blue">Active</Badge>}
+                </div>
+                <p className="text-[11px] text-ui-ink-secondary leading-relaxed">
+                  Zona jenuh beli (&gt;70) / jenuh jual (&lt;30) untuk mendeteksi risiko snapback atau momentum ekstrem.
+                </p>
+              </div>
+              <div className="rounded-lg border border-ui-border-subtle bg-ui-canvas/60 p-3 space-y-1">
+                <div className="text-xs font-semibold text-ui-ink">Event Overlay &amp; Drawing</div>
+                <p className="text-[11px] text-ui-ink-secondary leading-relaxed">
+                  Penanda rilis makro di bawah candle + alat Trendline, Horizontal Level, dan Price Measure.
+                </p>
+              </div>
+            </div>
+          </BentoCard>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((card) => {
+            const isActive = card.indicatorKey ? Boolean(active[card.indicatorKey]) : false;
+            return (
+              <div
+                key={card.id}
+                className={`rounded-xl border p-4 space-y-2 transition-colors ${
+                  isActive
+                    ? "border-ui-bull-border bg-ui-surface"
+                    : "border-ui-border bg-ui-surface"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {card.indicatorKey && (
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: INDICATORS[card.indicatorKey].color }}
+                        />
+                      )}
+                      <h4 className="text-xs font-semibold text-ui-ink leading-snug">
+                        {card.title}
+                      </h4>
+                    </div>
+                    {card.subtitle && (
+                      <div className="text-[10px] text-ui-ink-muted mt-0.5">{card.subtitle}</div>
+                    )}
+                  </div>
+                  {isActive && <Badge tone="blue">Active</Badge>}
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-ui-ink-muted">
+                    Pengertian
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-ui-ink-secondary mt-0.5">
+                    {card.apa}
+                  </p>
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-ui-ink-muted">
+                    Cara Membaca
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-ui-ink-secondary mt-0.5">
+                    {card.caraBaca}
+                  </p>
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-ui-ink-muted">
+                    Catatan
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-ui-ink-muted mt-0.5">
+                    {card.catatan}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <Footnote>
+        Seluruh metrik probabilitas, skenario XAU/USD, dan indikator teknikal disediakan untuk riset serta edukasi pasar.
+      </Footnote>
+    </DockBody>
   );
 }
 

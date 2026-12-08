@@ -2,15 +2,239 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: #0B0E13;
-  --foreground: #EDF0F5;
+/* Aurum — OpenPencil UI Design Tokens (Dark default + Light, Warm Paper, Slate Navy) */
+:root,
+[data-ui="dark"] {
+  --color-canvas: #090A0D;
+  --color-surface: #111318;
+  --color-elevated: #171A22;
+  --color-hover: #1E222D;
+  --color-border: #232834;
+  --color-border-subtle: #191D26;
+  --color-ink-primary: #F3F4F6;
+  --color-ink-secondary: #9BA3B4;
+  --color-ink-muted: #636B7D;
+  --color-accent-bg: #F3F4F6;
+  --color-accent-ink: #090A0D;
+  --color-bull: #22C55E;
+  --color-bull-bg: #0D2418;
+  --color-bull-border: #164A2E;
+  --color-bear: #F43F5E;
+  --color-bear-bg: #261117;
+  --color-bear-border: #421B24;
+  --color-warn: #F59E0B;
+  --color-warn-bg: #241B0E;
+  --color-warn-border: #3D2D15;
+  --color-range-band: #171C28;
+  --color-range-band-border: #334155;
+  --color-fed-watch-bar: #475569;
+  --color-model-bar-muted: #8B93A7;
+  --color-bear-span: #3B1A22;
+  --color-bull-span: #143322;
+
+  --rgb-canvas: 9 10 13;
+  --rgb-surface: 17 19 24;
+  --rgb-elevated: 23 26 34;
+  --rgb-hover: 30 34 45;
+  --rgb-border: 35 40 52;
+  --rgb-border-subtle: 25 29 38;
+  --rgb-ink-primary: 243 244 246;
+  --rgb-ink-secondary: 155 163 180;
+  --rgb-ink-muted: 99 107 125;
+  --rgb-accent-bg: 243 244 246;
+  --rgb-accent-ink: 9 10 13;
+  --rgb-bull: 34 197 94;
+  --rgb-bull-bg: 13 36 24;
+  --rgb-bull-border: 22 74 46;
+  --rgb-bear: 244 63 94;
+  --rgb-bear-bg: 38 17 23;
+  --rgb-bear-border: 66 27 36;
+  --rgb-warn: 245 158 11;
+  --rgb-warn-bg: 36 27 14;
+  --rgb-warn-border: 61 45 21;
+  --rgb-range-band: 23 28 40;
+  --rgb-range-band-border: 51 65 85;
+  --rgb-fed-watch-bar: 71 85 105;
+  --rgb-model-bar-muted: 139 147 167;
+  --rgb-bear-span: 59 26 34;
+  --rgb-bull-span: 20 51 34;
+}
+
+/* UI: Light */
+[data-ui="light"] {
+  --color-canvas: #F6F7F9;
+  --color-surface: #FFFFFF;
+  --color-elevated: #F0F2F6;
+  --color-hover: #E6E9F0;
+  --color-border: #DDE1EA;
+  --color-border-subtle: #ECEFF5;
+  --color-ink-primary: #111318;
+  --color-ink-secondary: #4B5364;
+  --color-ink-muted: #788296;
+  --color-accent-bg: #111318;
+  --color-accent-ink: #FFFFFF;
+  --color-bull: #15803D;
+  --color-bull-bg: #ECFDF3;
+  --color-bull-border: #BBF7D0;
+  --color-bear: #BE123C;
+  --color-bear-bg: #FFF1F2;
+  --color-bear-border: #FECDD3;
+  --color-warn: #B45309;
+  --color-warn-bg: #FFFBEB;
+  --color-warn-border: #FDE68A;
+  --color-range-band: #E8EDF6;
+  --color-range-band-border: #CBD5E1;
+  --color-fed-watch-bar: #CBD5E1;
+  --color-model-bar-muted: #64748B;
+  --color-bear-span: #FECDD3;
+  --color-bull-span: #BBF7D0;
+
+  --rgb-canvas: 246 247 249;
+  --rgb-surface: 255 255 255;
+  --rgb-elevated: 240 242 246;
+  --rgb-hover: 230 233 240;
+  --rgb-border: 221 225 234;
+  --rgb-border-subtle: 236 239 245;
+  --rgb-ink-primary: 17 19 24;
+  --rgb-ink-secondary: 75 83 100;
+  --rgb-ink-muted: 120 130 150;
+  --rgb-accent-bg: 17 19 24;
+  --rgb-accent-ink: 255 255 255;
+  --rgb-bull: 21 128 61;
+  --rgb-bull-bg: 236 253 243;
+  --rgb-bull-border: 187 247 208;
+  --rgb-bear: 190 18 60;
+  --rgb-bear-bg: 255 241 242;
+  --rgb-bear-border: 254 205 211;
+  --rgb-warn: 180 83 9;
+  --rgb-warn-bg: 255 251 235;
+  --rgb-warn-border: 253 230 138;
+  --rgb-range-band: 232 237 246;
+  --rgb-range-band-border: 203 213 225;
+  --rgb-fed-watch-bar: 203 213 225;
+  --rgb-model-bar-muted: 100 116 139;
+  --rgb-bear-span: 254 205 211;
+  --rgb-bull-span: 187 247 208;
+}
+
+/* UI: Warm Paper */
+[data-ui="warm-paper"] {
+  --color-canvas: #F4F1EA;
+  --color-surface: #FCFBF8;
+  --color-elevated: #EDE9E0;
+  --color-hover: #E4DFD4;
+  --color-border: #DDD7CB;
+  --color-border-subtle: #EAE5DB;
+  --color-ink-primary: #1C1915;
+  --color-ink-secondary: #575148;
+  --color-ink-muted: #847C70;
+  --color-accent-bg: #1C1915;
+  --color-accent-ink: #FCFBF8;
+  --color-bull: #166534;
+  --color-bull-bg: #EAF5EE;
+  --color-bull-border: #C0E2CC;
+  --color-bear: #B42318;
+  --color-bear-bg: #FDECEC;
+  --color-bear-border: #F5C4C1;
+  --color-warn: #A16207;
+  --color-warn-bg: #FBF3DC;
+  --color-warn-border: #EAD399;
+  --color-range-band: #E9E4D8;
+  --color-range-band-border: #CFC8B8;
+  --color-fed-watch-bar: #CFC8B8;
+  --color-model-bar-muted: #736C60;
+  --color-bear-span: #F3C7C4;
+  --color-bull-span: #C3E3CE;
+
+  --rgb-canvas: 244 241 234;
+  --rgb-surface: 252 251 248;
+  --rgb-elevated: 237 233 224;
+  --rgb-hover: 228 223 212;
+  --rgb-border: 221 215 203;
+  --rgb-border-subtle: 234 229 219;
+  --rgb-ink-primary: 28 25 21;
+  --rgb-ink-secondary: 87 81 72;
+  --rgb-ink-muted: 132 124 112;
+  --rgb-accent-bg: 28 25 21;
+  --rgb-accent-ink: 252 251 248;
+  --rgb-bull: 22 101 52;
+  --rgb-bull-bg: 234 245 238;
+  --rgb-bull-border: 192 226 204;
+  --rgb-bear: 180 35 24;
+  --rgb-bear-bg: 253 236 236;
+  --rgb-bear-border: 245 196 193;
+  --rgb-warn: 161 98 7;
+  --rgb-warn-bg: 251 243 220;
+  --rgb-warn-border: 234 211 153;
+  --rgb-range-band: 233 228 216;
+  --rgb-range-band-border: 207 200 184;
+  --rgb-fed-watch-bar: 207 200 184;
+  --rgb-model-bar-muted: 115 108 96;
+  --rgb-bear-span: 243 199 196;
+  --rgb-bull-span: 195 227 206;
+}
+
+/* UI: Slate Navy */
+[data-ui="slate-navy"] {
+  --color-canvas: #0F1520;
+  --color-surface: #151D2B;
+  --color-elevated: #1C2638;
+  --color-hover: #243147;
+  --color-border: #2A3850;
+  --color-border-subtle: #1E2A3D;
+  --color-ink-primary: #F1F5F9;
+  --color-ink-secondary: #94A3B8;
+  --color-ink-muted: #64748B;
+  --color-accent-bg: #F1F5F9;
+  --color-accent-ink: #0F1520;
+  --color-bull: #34D399;
+  --color-bull-bg: #0E2B24;
+  --color-bull-border: #17473B;
+  --color-bear: #FB7185;
+  --color-bear-bg: #2F1520;
+  --color-bear-border: #4D2132;
+  --color-warn: #FBBF24;
+  --color-warn-bg: #2C2211;
+  --color-warn-border: #49381A;
+  --color-range-band: #1D2940;
+  --color-range-band-border: #334155;
+  --color-fed-watch-bar: #475569;
+  --color-model-bar-muted: #94A3B8;
+  --color-bear-span: #451C2A;
+  --color-bull-span: #123A30;
+
+  --rgb-canvas: 15 21 32;
+  --rgb-surface: 21 29 43;
+  --rgb-elevated: 28 38 56;
+  --rgb-hover: 36 49 71;
+  --rgb-border: 42 56 80;
+  --rgb-border-subtle: 30 42 61;
+  --rgb-ink-primary: 241 245 249;
+  --rgb-ink-secondary: 148 163 184;
+  --rgb-ink-muted: 100 116 139;
+  --rgb-accent-bg: 241 245 249;
+  --rgb-accent-ink: 15 21 32;
+  --rgb-bull: 52 211 153;
+  --rgb-bull-bg: 14 43 36;
+  --rgb-bull-border: 23 71 59;
+  --rgb-bear: 251 113 133;
+  --rgb-bear-bg: 47 21 32;
+  --rgb-bear-border: 77 33 50;
+  --rgb-warn: 251 191 36;
+  --rgb-warn-bg: 44 34 17;
+  --rgb-warn-border: 73 56 26;
+  --rgb-range-band: 29 41 64;
+  --rgb-range-band-border: 51 65 85;
+  --rgb-fed-watch-bar: 71 85 105;
+  --rgb-model-bar-muted: 148 163 184;
+  --rgb-bear-span: 69 28 42;
+  --rgb-bull-span: 18 58 48;
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--color-ink-primary);
+  background: var(--color-canvas);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   overflow: hidden;
   overscroll-behavior: none;

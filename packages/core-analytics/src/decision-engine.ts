@@ -166,16 +166,26 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
     summary: eventDlSummary,
   });
 
-  // 2. Struktur Teknikal Multi-TF (MA20, BB20, RSI14 pada H1 & 15m)
+  // 2. Struktur Teknikal Multi-TF (MA20, BB20, RSI14, & Efficiency Ratio pada H1 & 15m)
   const refTech = tech1h ?? tech15m!;
   const techAvailable = refTech.sma20 !== null || refTech.rsi14 !== null;
   let techScore = 0;
   const techNotes: string[] = [];
+  const er = refTech.efficiencyRatio;
+  const slopeAtr = refTech.sma20SlopeAtr;
+  const distAtr =
+    refTech.sma20 !== null ? (entryPrice - refTech.sma20) / Math.max(atr14, 1) : 0;
+  const isSidewaysRegime =
+    er !== null &&
+    er < 0.25 &&
+    (slopeAtr === null || Math.abs(slopeAtr) < 0.35) &&
+    Math.abs(distAtr) < 1.0 &&
+    (refTech.rsi14 === null || (refTech.rsi14 >= 38 && refTech.rsi14 <= 62));
+
   if (techAvailable) {
     let acc = 0;
     let parts = 0;
     if (refTech.sma20 !== null) {
-      const distAtr = (entryPrice - refTech.sma20) / Math.max(atr14, 1);
       acc += clamp(distAtr * 0.55, -1, 1);
       parts++;
       techNotes.push(entryPrice >= refTech.sma20 ? "Harga > MA20" : "Harga < MA20");
@@ -192,12 +202,18 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
       techNotes.push(`RSI14 ${r.toFixed(1)}`);
     }
     if (tech15m?.sma20 !== null && tech15m?.sma20 !== undefined) {
-      const bias15m = entryPrice >= tech15m.sma20 ? 0.4 : -0.4;
-      acc += bias15m;
+      const atr15mRef = Math.max(tech15m.atr14 ?? atr14 * 0.5, 1);
+      const dist15m = ((entryPrice - tech15m.sma20) / atr15mRef) * 0.45;
+      acc += clamp(dist15m, -0.6, 0.6);
       parts++;
       techNotes.push(entryPrice >= tech15m.sma20 ? "15m > MA20" : "15m < MA20");
     }
-    techScore = parts > 0 ? Number(clamp(acc / parts, -1, 1).toFixed(3)) : 0;
+    const rawTech = parts > 0 ? clamp(acc / parts, -1, 1) : 0;
+    const chopDamp = er !== null && er < 0.35 ? clamp(er / 0.35, 0.15, 1.0) : 1.0;
+    techScore = Number((rawTech * chopDamp).toFixed(3));
+    if (isSidewaysRegime && er !== null) {
+      techNotes.push(`Sideways (ER ${er.toFixed(2)})`);
+    }
   }
   components.push({
     name: "technicals",
@@ -295,7 +311,7 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
       typeof cot.changeNet === "number"
         ? clamp(cot.changeNet / 20_000, -0.5, 0.5)
         : 0;
-    cotScore = Number(clamp(ratioBias * 0.7 + flowBias * 0.6, -1, 1).toFixed(3));
+    cotScore = Number(clamp(ratioBias * 0.35 + flowBias * 0.65, -1, 1).toFixed(3));
     cotSummary = `Net ${cot.netPosition! >= 0 ? "+" : ""}${Math.round(cot.netPosition!).toLocaleString("en-US")} (Δ ${typeof cot.changeNet === "number" && cot.changeNet >= 0 ? "+" : ""}${cot.changeNet ?? 0})`;
   }
   components.push({
@@ -323,7 +339,7 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
 
   const absScore = Math.abs(compositeScore);
   const candidateBias: DecisionBias =
-    absScore >= 0.12 ? (compositeScore > 0 ? "BULLISH" : "BEARISH") : "WAIT";
+    absScore >= 0.22 ? (compositeScore > 0 ? "BULLISH" : "BEARISH") : "WAIT";
 
   // Level SL & TP berbasis ATR14 + proyeksi event makro AI
   const slDistance = clamp(1.5 * atr14, 4.0, 45.0);
@@ -352,9 +368,11 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
     clamp(absScore * 75 * Math.min(activeWeightSum / 0.85, 1), 5, 90).toFixed(1)
   );
 
-  // Disiplin gerbang EV positif + event risk
+  // Disiplin gerbang EV positif + event risk + sideways consolidation gate
+  const sidewaysBlocked = isSidewaysRegime && Math.abs(eventDlScore) < 0.45;
   const passedGate =
     !eventRiskBlocked &&
+    !sidewaysBlocked &&
     active.length >= 2 &&
     candidateBias !== "WAIT" &&
     expectedValueR > MIN_EV_R_THRESHOLD;
@@ -370,12 +388,14 @@ export function evaluateExpectedValueDecision(input: DecisionInputs): EVDecision
   let invalidationNote = "Sinyal netral atau EV belum memadai; tunggu konfirmasi arah lebih jelas.";
   if (eventRiskBlocked) {
     invalidationNote = `Menahan entry hingga minimal 30–60 menit pasca rilis ${cal?.nextEventCode ?? "makro"}.`;
+  } else if (sidewaysBlocked && er !== null) {
+    invalidationNote = `Pasar XAU/USD sedang sideways/konsolidasi (Efficiency Ratio ${er.toFixed(2)}, tanpa tren terarah) — sistem menahan entry (WAIT) menunggu breakout yang terkonfirmasi.`;
   } else if (finalBias === "BULLISH" && stopLoss !== null) {
     invalidationNote = `Bias Bullish batal bila harga close menembus di bawah $${stopLoss.toFixed(2)} (1,5× ATR14).`;
   } else if (finalBias === "BEARISH" && stopLoss !== null) {
     invalidationNote = `Bias Bearish batal bila harga close menembus di atas $${stopLoss.toFixed(2)} (1,5× ATR14).`;
-  } else if (expectedValueR <= MIN_EV_R_THRESHOLD) {
-    invalidationNote = `Skor komposit (${compositeScore}) dan EV (${expectedValueR}R) masih di bawah ambang minimum +${MIN_EV_R_THRESHOLD}R.`;
+  } else if (expectedValueR <= MIN_EV_R_THRESHOLD || candidateBias === "WAIT") {
+    invalidationNote = `Skor komposit (${compositeScore}) belum mencapai ambang arah minimum (±0,22) / EV +${MIN_EV_R_THRESHOLD}R — tunggu konfluensi lebih kuat (WAIT).`;
   }
 
   return {

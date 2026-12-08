@@ -29,6 +29,7 @@ import {
   approveAndBuyTradeProposal,
   createGuardedTradeProposal,
   createInMemoryTradeStore,
+  syncOpenDemoTrades,
 } from "../src/agent/trading.js";
 
 function makeSseResponse(frames: string[]): Response {
@@ -343,6 +344,153 @@ describe("XauusdAgentRunner Multi-Round Loop", () => {
     expect(savedMsgs[0]?.role).toBe("user");
     expect(savedMsgs[1]?.role).toBe("assistant");
   });
+
+  it("merakit 2 tool call SSE tanpa delta.index dan berhenti bersih saat [DONE]", async () => {
+    const client = new OpenAICompatibleClient(
+      {
+        baseUrl: "https://api.example.test/v1",
+        apiKey: "test-key",
+        model: "test-model",
+        timeoutMs: 10000,
+      },
+      async () =>
+        makeSseResponse([
+          'data: {"choices":[{"delta":{"tool_calls":[{"id":"c_a","function":{"name":"tool_one","arguments":"{\\"x\\":1}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"id":"c_b","function":{"name":"tool_two","arguments":"{\\"y\\":2}"}}]}}]}\n\n',
+          "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"SHOULD_NOT_APPEND"}}]}\n\n',
+        ])
+    );
+
+    const res = await client.completeChat({
+      messages: [{ role: "user", content: "uji multi tool" }],
+      stream: true,
+    });
+    expect(res.status).toBe("ok");
+    expect(res.toolCalls).toHaveLength(2);
+    expect(res.toolCalls[0]).toEqual({ id: "c_a", name: "tool_one", arguments: '{"x":1}' });
+    expect(res.toolCalls[1]).toEqual({ id: "c_b", name: "tool_two", arguments: '{"y":2}' });
+    expect(res.content).toBe("");
+  });
+
+  it("menyelesaikan sintesis tanpa tool jika LLM mengulang tool call atau mengirim content kosong", async () => {
+    const recordedPayloads: Array<Record<string, unknown>> = [];
+    let callCount = 0;
+    const llm = new OpenAICompatibleClient(
+      {
+        baseUrl: "https://api.example.test/v1",
+        apiKey: "test-key",
+        model: "test-model",
+        timeoutMs: 10000,
+      },
+      async (_url, init) => {
+        callCount += 1;
+        recordedPayloads.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (callCount === 1 || callCount === 2) {
+          return makeSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"memory_search","arguments":"{\\"query\\":\\"risiko\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+            "data: [DONE]\n\n",
+          ]);
+        }
+        return makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"## Ringkasan\\n- Batas risiko **$25** per trade."},"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+    );
+
+    const memory = createInMemoryMemoryStore();
+    await memory.save({
+      scope: "user_pref",
+      key: "risiko_demo",
+      content: "Maksimal $25 per trade Demo",
+      importance: 5,
+    });
+
+    const runner = new XauusdAgentRunner({
+      llmClient: llm,
+      sessionStore: createInMemorySessionStore(),
+      toolContext: {
+        financialClient: new FinancialClient(),
+        memory,
+        trades: createInMemoryTradeStore(),
+        tradingClientFactory: () => {
+          throw new Error("not used");
+        },
+        sessionId: null,
+        skillsDir: path.resolve(process.cwd(), "..", "..", ".agents", "agent-skills"),
+        sentimentServiceUrl: "http://127.0.0.1:8000",
+      },
+    });
+
+    const outcome = await runner.runTurn({ message: "Ringkas batas risiko" });
+    expect(outcome.status).toBe("ok");
+    expect(outcome.reply).toContain("**$25**");
+    // Final synthesis call omits `tools` and never injects a mid-thread `system` message
+    const synthPayload = recordedPayloads[2]!;
+    expect(synthPayload.tools).toBeUndefined();
+    const synthMessages = synthPayload.messages as Array<{ role: string }>;
+    expect(synthMessages.filter((m) => m.role === "system")).toHaveLength(1);
+  });
+
+  it("tetap menyelesaikan turn jika eksekusi tool melempar error", async () => {
+    let callCount = 0;
+    const llm = new OpenAICompatibleClient(
+      {
+        baseUrl: "https://api.example.test/v1",
+        apiKey: "test-key",
+        model: "test-model",
+        timeoutMs: 10000,
+      },
+      async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return makeSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"exploding_tool","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+            "data: [DONE]\n\n",
+          ]);
+        }
+        return makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"Tool gagal diakses namun analisis tetap dilanjutkan."},"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+    );
+
+    const baseTool = createAgentTools().find((t) => t.name === "get_live_market_snapshot")!;
+    const runner = new XauusdAgentRunner({
+      llmClient: llm,
+      sessionStore: createInMemorySessionStore(),
+      tools: [
+        {
+          name: "exploding_tool",
+          description: "Tool test error",
+          category: "market",
+          mode: "read",
+          parameters: baseTool.parameters,
+          async execute() {
+            throw new Error("Upstream boom");
+          },
+        },
+      ],
+      toolContext: {
+        financialClient: new FinancialClient(),
+        memory: createInMemoryMemoryStore(),
+        trades: createInMemoryTradeStore(),
+        tradingClientFactory: () => {
+          throw new Error("not used");
+        },
+        sessionId: null,
+        skillsDir: path.resolve(process.cwd(), "..", "..", ".agents", "agent-skills"),
+        sentimentServiceUrl: "http://127.0.0.1:8000",
+      },
+    });
+
+    const outcome = await runner.runTurn({ message: "Coba tool error" });
+    expect(outcome.status).toBe("ok");
+    expect(outcome.toolTrace[0]?.ok).toBe(false);
+    expect(outcome.reply).toContain("dilanjutkan");
+  });
 });
 
 describe("Split Providers (Chat OpenAI-Compatible & Decision OpenRouter)", () => {
@@ -454,5 +602,61 @@ describe("Pre-Event Macro Forecaster Agent Tool", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("menarik riwayat closed profit_table dari Deriv Demo tanpa menduplikasi contractId", async () => {
+    const store = createInMemoryTradeStore();
+    const fakeTransport: DerivTradingTransport = {
+      async send(payload) {
+        if ("authorize" in payload) {
+          return {
+            authorize: { loginid: "VRTC8888", currency: "USD", balance: 10000, is_virtual: 1, scopes: ["trade"] },
+          };
+        }
+        if ("profit_table" in payload) {
+          return {
+            profit_table: {
+              transactions: [
+                {
+                  contract_id: 999001,
+                  shortcode: "MULTUP_FRXXAUUSD_50_100",
+                  buy_price: 50,
+                  sell_price: 72.5,
+                  purchase_time: 1796600000,
+                  sell_time: 1796603600,
+                  longcode: "If you select 'Up', your total profit/loss will be the percentage increase in Gold/USD, multiplied by 5000, minus commissions.",
+                },
+                {
+                  contract_id: 999002,
+                  shortcode: "MULTDOWN_USDJPY_20_50",
+                  buy_price: 20,
+                  sell_price: 15,
+                  purchase_time: 1796601000,
+                  sell_time: 1796602000,
+                  longcode: "USD/JPY multiplier",
+                },
+              ],
+            },
+          };
+        }
+        return {};
+      },
+      close() {},
+    };
+
+    const factory = () =>
+      new DerivTradingClient({ appId: "1089", token: "demo", transport: fakeTransport });
+
+    const first = await syncOpenDemoTrades(store, factory);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.derivContractId).toBe("999001");
+    expect(first[0]?.status).toBe("closed");
+    expect(first[0]?.contractType).toBe("MULTUP");
+    expect(first[0]?.multiplier).toBe(100);
+    expect(first[0]?.pnlUsd).toBe(22.5);
+
+    // Sync ulang tidak menambah duplikat
+    const second = await syncOpenDemoTrades(store, factory);
+    expect(second).toHaveLength(1);
   });
 });

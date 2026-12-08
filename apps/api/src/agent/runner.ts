@@ -263,10 +263,43 @@ function summarizeMemoriesForPrompt(
     .join("\n");
 }
 
+const TOOL_TIMEOUT_MS = 25_000;
+
 function formatToolResultForModel(result: unknown): string {
   const json = JSON.stringify(result);
   // Keep prompt compact on huge candle arrays while preserving analytical numbers
-  return json.length > 7500 ? `${json.slice(0, 7500)}... [truncated]` : json;
+  return json.length > 4500 ? `${json.slice(0, 4500)}... [truncated]` : json;
+}
+
+async function executeToolSafely(
+  tools: AgentToolSpec[],
+  name: string,
+  rawArgs: string,
+  ctx: ToolExecutionContext,
+  timeoutMs = TOOL_TIMEOUT_MS
+): Promise<{ ok: boolean; result: unknown }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const execPromise = executeAgentTool(tools, name, rawArgs, ctx);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Tool ${name} melebihi batas waktu ${Math.round(timeoutMs / 1000)} detik.`)),
+        timeoutMs
+      );
+    });
+    return await Promise.race([execPromise, timeoutPromise]);
+  } catch (error) {
+    return {
+      ok: false,
+      result: {
+        status: "error",
+        tool: name,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export class XauusdAgentRunner {
@@ -428,17 +461,12 @@ export class XauusdAgentRunner {
         break;
       }
 
-      // Guard against infinite identical tool-call loops
+      // Guard against infinite identical tool-call loops -> exit loop and run tool-free synthesis
       const duplicateCalls = response.toolCalls.filter((tc) =>
         seenToolSignatures.has(`${tc.name}::${tc.arguments}`)
       );
       if (duplicateCalls.length === response.toolCalls.length) {
-        messages.push({
-          role: "system",
-          content:
-            "Anda sudah memanggil tool dengan argumen persis sama sebelumnya. Segera susun jawaban akhir dari data yang sudah Anda miliki tanpa mengulang tool call yang sama.",
-        });
-        continue;
+        break;
       }
       for (const tc of response.toolCalls) {
         seenToolSignatures.add(`${tc.name}::${tc.arguments}`);
@@ -448,7 +476,7 @@ export class XauusdAgentRunner {
 
       messages.push({
         role: "assistant",
-        content: response.content || null,
+        content: response.content || "",
         tool_calls: response.toolCalls.map((tc: LlmToolCall) => ({
           id: tc.id,
           type: "function",
@@ -458,7 +486,12 @@ export class XauusdAgentRunner {
 
       const results = await Promise.all(
         response.toolCalls.map(async (tc) => {
-          const execRes = await executeAgentTool(this.tools, tc.name, tc.arguments, this.toolContext);
+          const execRes = await executeToolSafely(
+            this.tools,
+            tc.name,
+            tc.arguments,
+            this.toolContext
+          );
           return { tc, execRes };
         })
       );
@@ -497,6 +530,40 @@ export class XauusdAgentRunner {
           name: tc.name,
           content: formatToolResultForModel(execRes.result),
         });
+      }
+    }
+
+    if (!finalReply && toolTrace.length > 0 && !input.signal?.aborted) {
+      const synthesisMessages: LlmChatMessage[] = [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Semua data tool yang diperlukan sudah tersedia di atas. Susun jawaban akhir dalam Bahasa Indonesia yang ringkas, terstruktur (Markdown), dan merujuk angka nyata dari hasil tool tanpa memanggil tool lagi.",
+        },
+      ];
+      const synthStream = await this.llmClient.completeChat({
+        messages: synthesisMessages,
+        tools: undefined,
+        temperature: 0.25,
+        stream: Boolean(input.onEvent),
+        onToken: (delta) => emit({ type: "token", delta }),
+        signal: input.signal,
+      });
+      if (synthStream.status === "ok" && synthStream.content.trim()) {
+        finalReply = synthStream.content.trim();
+      } else if (!input.signal?.aborted) {
+        const synthFallback = await this.llmClient.completeChat({
+          messages: synthesisMessages,
+          tools: undefined,
+          temperature: 0.25,
+          stream: false,
+          signal: input.signal,
+        });
+        if (synthFallback.status === "ok" && synthFallback.content.trim()) {
+          finalReply = synthFallback.content.trim();
+          emit({ type: "token", delta: finalReply });
+        }
       }
     }
 

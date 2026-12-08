@@ -4,30 +4,30 @@ import React, { useEffect, useRef, useState } from "react";
 import { HelpCircle } from "lucide-react";
 
 /**
- * dock-ui.tsx — primitif UI minimalis dan konsisten untuk panel analisis.
- * Mengutamakan keterbacaan sentence-case, angka tabular, pemisah tipis,
- * serta penjelasan kontekstual via InfoHint agar istilah teknis mudah dipahami.
+ * dock-ui.tsx — Primitif UI Aurum Terminal yang selaras dengan OpenPencil `UI` design tokens.
+ * Mendukung 4 tema (Dark, Light, Warm Paper, Slate Navy), kartu bento minimalis,
+ * pill status berborder lembut, dan tipografi monospace tabular untuk data numerik.
  */
 
 export type Tone = "blue" | "red" | "yellow" | "muted" | "text";
 
 export const toneText: Record<Tone, string> = {
-  blue: "text-ex-blue",
-  red: "text-ex-red",
-  yellow: "text-ex-yellow",
-  muted: "text-ex-muted",
-  text: "text-ex-text",
+  blue: "text-ui-bull",
+  red: "text-ui-bear",
+  yellow: "text-ui-warn",
+  muted: "text-ui-ink-secondary",
+  text: "text-ui-ink",
 };
 
 export const toneBadge: Record<Tone, string> = {
-  blue: "bg-ex-blue/10 text-ex-blue",
-  red: "bg-ex-red/10 text-ex-red",
-  yellow: "bg-ex-yellow/10 text-ex-yellow",
-  muted: "bg-white/[0.05] text-ex-muted",
-  text: "bg-white/[0.06] text-ex-text",
+  blue: "bg-ui-bull-bg border border-ui-bull-border text-ui-bull",
+  red: "bg-ui-bear-bg border border-ui-bear-border text-ui-bear",
+  yellow: "bg-ui-warn-bg border border-ui-warn-border text-ui-warn",
+  muted: "bg-ui-elevated border border-ui-border text-ui-ink-secondary",
+  text: "bg-ui-elevated border border-ui-border text-ui-ink",
 };
 
-/** Label seksi natural (sentence-case, tanpa all-caps tracking berlebihan). */
+/** Label seksi natural. */
 export function MicroLabel({
   children,
   className = "",
@@ -36,13 +36,15 @@ export function MicroLabel({
   className?: string;
 }) {
   return (
-    <span className={`text-xs font-medium text-ex-muted ${className}`}>
+    <span
+      className={`text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted ${className}`}
+    >
       {children}
     </span>
   );
 }
 
-/** Pill status lembut tanpa border kaku. */
+/** Pill status berborder lembut sesuai spesifikasi Aurum. */
 export function Badge({
   tone = "muted",
   title,
@@ -64,7 +66,87 @@ export function Badge({
   );
 }
 
-/** Toolbar tab seragam: tinggi minimal 40px, pemisah tipis, judul jelas. */
+/** Kartu KPI minimalis (4-card strip). */
+export function KpiCard({
+  label,
+  value,
+  sub,
+  aside,
+  tone = "text",
+  className = "",
+}: {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  sub?: React.ReactNode;
+  aside?: React.ReactNode;
+  tone?: Tone;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`rounded-xl border border-ui-border bg-ui-surface px-4 py-3.5 flex flex-col justify-between gap-1.5 min-w-0 ${className}`}
+    >
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-ui-ink-muted truncate">
+          {label}
+        </span>
+        {aside ? <div className="shrink-0">{aside}</div> : null}
+      </div>
+      <div
+        className={`text-[21px] sm:text-[22px] font-semibold tracking-tight font-mono tabular-nums leading-tight truncate ${toneText[tone]}`}
+      >
+        {value}
+      </div>
+      {sub ? (
+        <div className="text-[11px] text-ui-ink-secondary leading-snug truncate tabular-nums">
+          {sub}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Kontainer Bento Card standar Aurum. */
+export function BentoCard({
+  title,
+  subtitle,
+  aside,
+  children,
+  className = "",
+}: {
+  title?: React.ReactNode;
+  subtitle?: React.ReactNode;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`rounded-xl border border-ui-border bg-ui-surface p-4 flex flex-col min-w-0 ${className}`}
+    >
+      {(title || aside) && (
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <div className="min-w-0">
+            {title ? (
+              <div className="text-[13px] font-semibold text-ui-ink leading-snug">
+                {title}
+              </div>
+            ) : null}
+            {subtitle ? (
+              <div className="text-[11px] text-ui-ink-secondary leading-snug mt-0.5">
+                {subtitle}
+              </div>
+            ) : null}
+          </div>
+          {aside ? <div className="shrink-0 flex items-center gap-2">{aside}</div> : null}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** Toolbar tab seragam. */
 export function TabToolbar({
   title,
   meta,
@@ -75,9 +157,9 @@ export function TabToolbar({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="min-h-10 shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 sm:px-5 py-2 border-b border-ex-border bg-ex-surface/60">
+    <div className="min-h-10 shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 sm:px-5 py-2 border-b border-ui-border-subtle bg-ui-surface/80">
       <div className="flex flex-wrap items-center gap-3 min-w-0">
-        <span className="text-xs font-semibold text-ex-text whitespace-nowrap">
+        <span className="text-xs font-semibold text-ui-ink whitespace-nowrap">
           {title}
         </span>
         {meta ? <div className="flex flex-wrap items-center gap-2 min-w-0">{meta}</div> : null}
@@ -89,7 +171,7 @@ export function TabToolbar({
   );
 }
 
-/** Body tab dengan ruang napas yang nyaman. */
+/** Body tab dengan ruang napas nyaman. */
 export function DockBody({
   children,
   className = "",
@@ -97,7 +179,7 @@ export function DockBody({
   children: React.ReactNode;
   className?: string;
 }) {
-  return <div className={`p-3 sm:p-5 ${className}`}>{children}</div>;
+  return <div className={`p-3 sm:p-4 ${className}`}>{children}</div>;
 }
 
 /** Ikon `?` interaktif (hover / klik) untuk menjelaskan arti istilah atau cara baca angka. */
@@ -142,7 +224,7 @@ export function InfoHint({
         title={text}
         aria-label={title ? `Penjelasan ${title}` : "Penjelasan metrik"}
         aria-expanded={open}
-        className="inline-flex items-center justify-center text-ex-muted/80 hover:text-ex-blue focus:outline-none focus:text-ex-blue transition-colors rounded-full"
+        className="inline-flex items-center justify-center text-ui-ink-muted hover:text-ui-ink focus:outline-none focus:text-ui-ink transition-colors rounded-full"
       >
         <HelpCircle className="w-3.5 h-3.5" />
       </button>
@@ -150,19 +232,19 @@ export function InfoHint({
         <span
           role="dialog"
           onClick={(e) => e.stopPropagation()}
-          className={`absolute top-full mt-1.5 z-50 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-md border border-ex-border bg-[#0F141C] p-2.5 text-[11px] font-normal leading-relaxed text-ex-text shadow-2xl shadow-black/80 whitespace-normal ${
+          className={`absolute top-full mt-1.5 z-50 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-ui-border bg-ui-elevated p-2.5 text-[11px] font-normal leading-relaxed text-ui-ink shadow-2xl shadow-black/50 whitespace-normal ${
             align === "right" ? "right-0" : "left-0"
           }`}
         >
-          {title ? <span className="block font-semibold text-ex-blue mb-0.5">{title}</span> : null}
-          <span className="block text-ex-muted">{text}</span>
+          {title ? <span className="block font-semibold text-ui-ink mb-0.5">{title}</span> : null}
+          <span className="block text-ui-ink-secondary">{text}</span>
         </span>
       )}
     </span>
   );
 }
 
-/** Seksi dengan pemisah garis tipis, subtitle opsional, tanpa kotak kartu bertumpuk. */
+/** Seksi dengan pemisah garis tipis, subtitle opsional. */
 export function Section({
   label,
   subtitle,
@@ -182,19 +264,19 @@ export function Section({
 }) {
   return (
     <section
-      className={`${first ? "" : "border-t border-ex-border mt-4 pt-4"} ${className}`}
+      className={`${first ? "" : "border-t border-ui-border-subtle mt-4 pt-4"} ${className}`}
     >
       {label ? (
         <div className="mb-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-ex-text inline-flex items-center gap-1.5">
+            <h3 className="text-xs font-semibold text-ui-ink inline-flex items-center gap-1.5">
               <span>{label}</span>
               {hint ? <InfoHint title={label} text={hint} /> : null}
             </h3>
             {aside ? <div className="flex items-center gap-2">{aside}</div> : null}
           </div>
           {subtitle ? (
-            <p className="text-[11px] text-ex-muted leading-snug mt-0.5">{subtitle}</p>
+            <p className="text-[11px] text-ui-ink-secondary leading-snug mt-0.5">{subtitle}</p>
           ) : null}
         </div>
       ) : null}
@@ -216,10 +298,10 @@ export function DataRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 py-1.5 text-xs border-b border-ex-border/40 last:border-b-0">
-      <span className="text-ex-muted shrink-0">{label}</span>
+    <div className="flex items-baseline justify-between gap-4 py-1.5 text-xs border-b border-ui-border-subtle last:border-b-0">
+      <span className="text-ui-ink-secondary shrink-0">{label}</span>
       <span
-        className={`tabular-nums text-right min-w-0 break-words ${toneText[tone]} ${
+        className={`font-mono tabular-nums text-right min-w-0 break-words ${toneText[tone]} ${
           bold ? "font-semibold" : "font-normal"
         }`}
       >
@@ -251,14 +333,14 @@ export function Stat({
   }[size];
   return (
     <div className="min-w-0">
-      <div className="text-xs text-ex-muted">{label}</div>
+      <div className="text-[11px] font-medium text-ui-ink-muted">{label}</div>
       <div
-        className={`${sizeClass} font-semibold tracking-tight tabular-nums leading-tight mt-1 ${toneText[tone]}`}
+        className={`${sizeClass} font-semibold tracking-tight font-mono tabular-nums leading-tight mt-1 ${toneText[tone]}`}
       >
         {value}
       </div>
       {sub ? (
-        <div className="text-xs text-ex-muted mt-1.5 leading-snug tabular-nums">
+        <div className="text-xs text-ui-ink-secondary mt-1.5 leading-snug tabular-nums">
           {sub}
         </div>
       ) : null}
@@ -269,46 +351,48 @@ export function Stat({
 /** Pesan kosong atau fallback jujur. */
 export function EmptyNote({ children }: { children: React.ReactNode }) {
   return (
-    <p className="text-xs text-ex-muted leading-relaxed">{children}</p>
+    <p className="text-xs text-ui-ink-secondary leading-relaxed">{children}</p>
   );
 }
 
 /** Catatan kaki ringkas untuk disclaimer atau metodologi. */
 export function Footnote({ children }: { children: React.ReactNode }) {
   return (
-    <p className="text-[11px] text-ex-muted/85 leading-relaxed mt-2.5">
+    <p className="text-[11px] text-ui-ink-muted leading-relaxed mt-2.5">
       {children}
     </p>
   );
 }
 
-/** Tombol aksi bersih dengan sudut halus. */
+/** Tombol aksi bersih sesuai tema Aurum. */
 export function ActionButton({
   onClick,
   disabled = false,
   title,
   variant = "ghost",
+  className = "",
   children,
 }: {
   onClick?: () => void;
   disabled?: boolean;
   title?: string;
   variant?: "ghost" | "primary";
+  className?: string;
   children: React.ReactNode;
 }) {
   const base =
-    "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
+    "inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap";
   const styles =
     variant === "primary"
-      ? "bg-ex-blue text-white hover:bg-blue-500"
-      : "bg-ex-panel text-ex-text border border-ex-border hover:bg-[#222A3A]";
+      ? "bg-ui-accent-bg text-ui-accent-ink hover:opacity-90 font-semibold"
+      : "bg-ui-elevated text-ui-ink border border-ui-border hover:bg-ui-hover";
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`${base} ${styles}`}
+      className={`${base} ${styles} ${className}`}
     >
       {children}
     </button>
