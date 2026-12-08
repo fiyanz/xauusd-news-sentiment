@@ -127,7 +127,14 @@ def generate_live_prediction(
     bucket_time = latest_row["time_bucket"]
     base_p0 = float(latest_row["p0"]) if current_gold_price is None else float(current_gold_price)
 
-    bundle = joblib.load(model_bundle_path)
+    from src.models.mlflow_registry import resolve_model_artifact_path
+
+    resolved_bundle = (
+        str(resolve_model_artifact_path("news_champion", model_bundle_path, artifact_name="primary"))
+        if model_bundle_path == "models/champion_fair_model.joblib"
+        else model_bundle_path
+    )
+    bundle = joblib.load(resolved_bundle)
     model = bundle["champion_model"]
     champion_name = bundle.get("champion_name", "Random_Forest")
 
@@ -325,6 +332,22 @@ def predict_news_with_existing_model(
             "status": "unavailable",
             "reason": "Input berita kosong; minimal sertakan title atau summary.",
         }
+
+    from src.models.mlflow_registry import resolve_model_artifact_path
+
+    if model_bundle_path == "models/champion_fair_model.joblib":
+        model_bundle_path = str(
+            resolve_model_artifact_path("news_champion", model_bundle_path, artifact_name="primary")
+        )
+    if emb_reducer_path == "models/embeddings/bucket_reducer.joblib":
+        emb_reducer_path = str(
+            resolve_model_artifact_path("news_champion", emb_reducer_path, artifact_name="emb_reducer")
+        )
+    if tfidf_path == "models/embeddings/tfidf_vectorizer.joblib":
+        tfidf_path = str(
+            resolve_model_artifact_path("news_champion", tfidf_path, artifact_name="tfidf")
+        )
+
     if not os.path.exists(model_bundle_path):
         return {
             "status": "unavailable",

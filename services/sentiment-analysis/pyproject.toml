@@ -14,6 +14,7 @@ dependencies = [
     "httpx>=0.28.1",
     "lightgbm>=4.7.0",
     "matplotlib>=3.11.2",
+    "mlflow-skinny>=3.18.0",
     "nltk>=3.10.4",
     "numpy>=2.5.4",
     "pandas>=3.1.1",

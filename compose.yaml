@@ -1,17 +1,13 @@
 # =============================================================================
-# compose.yaml — stack produksi canonical (JANGAN pakai docker-compose.yml).
+# compose.yaml — stack produksi canonical (Cloud Database + MLflow + App).
 #
-# Server cukup `docker compose -f compose.yaml pull && up -d` (image sudah
-# dipush ke GHCR oleh .github/workflows/deploy.yml). Flag -f compose.yaml
-# PENTING supaya compose.override.yaml (dev) tidak ikut terpakai di server.
+# Proyek ini menggunakan Cloud PostgreSQL (mis. TiDB Cloud PG) lewat `DATABASE_URL`
+# di `.env`, sehingga tidak menjalankan Postgres lokal secara default (`db` ada
+# di profile opsional `local-db` hanya bila ingin fallback DB lokal).
 #
-# Arsitektur: nginx -> web (Next standalone) & api (Fastify); worker cron
-# memakai image "app" yang sama dengan api; sentiment = service HTTP Python
-# terpisah; db = Postgres 16. migrate = one-shot drizzle-kit sebelum api/worker.
-#
-# Semua service app punya `image` + `build` ganda: di server tinggal pull,
-# di mesin dev bisa build lokal. Tag image sendiri memakai :latest (di-build
-# CI per commit sha-<commit> untuk rollback); image pihak ketiga dipin versi.
+# Server cukup `./scripts/prod-deploy.sh` (mendaftarkan model ke MLflow `@production`
+# lebih dulu lalu `up -d` semua service). Jika server memakai reverse proxy Compose
+# lain (mis. cloudflare_net), isi SERVER_PROXY_NETWORK di `.env`.
 # =============================================================================
 name: xauusd-news-sentiment
 
@@ -22,8 +18,9 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
-  # ---------- Database ----------
+  # ---------- Database Lokal Opsional (hanya jika `docker compose --profile local-db up -d`) ----------
   db:
+    profiles: ["local-db"]
     image: postgres:16.6-alpine
     restart: unless-stopped
     logging: *default-logging
@@ -31,10 +28,10 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: xauusd_market
-      # Jangan hardcode secret: nilai dari .env; fallback hanya untuk dev lokal.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init-mlflow-db.sql:/docker-entrypoint-initdb.d/01-init-mlflow.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d xauusd_market"]
       interval: 5s
@@ -42,9 +39,60 @@ services:
       retries: 5
       start_period: 10s
 
-  # ---------- Migrasi skema (one-shot, idempotent) ----------
+  # ---------- MLflow Tracking & Model Registry (SQLite persistent volume by default) ----------
+  mlflow:
+    image: ghcr.io/fiyanz/xauusd-news-sentiment/mlflow:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow
+      target: runtime
+    restart: unless-stopped
+    init: true
+    logging: *default-logging
+    env_file: .env
+    environment:
+      MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:-sqlite:////mlflow/data/mlflow.db}
+      MLFLOW_ARTIFACTS_DESTINATION: /mlflow/artifacts
+      MLFLOW_WORKERS: ${MLFLOW_WORKERS:-1}
+    ports:
+      # Default bind ke loopback host agar UI MLflow diakses aman lewat SSH tunnel;
+      # port host default 5050 agar tidak bentrok dengan MLflow lain di host 5000.
+      - "${MLFLOW_BIND_HOST:-127.0.0.1}:${MLFLOW_PORT:-5050}:5000"
+    volumes:
+      - mlflow-data:/mlflow/data
+      - mlflow-artifacts:/mlflow/artifacts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 25s
+
+  # ---------- One-shot: Register & Promote Model ke MLflow ----------
+  mlflow-register:
+    profiles: ["mlflow-deploy"]
+    image: ghcr.io/fiyanz/xauusd-news-sentiment/sentiment:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.sentiment
+      target: runtime
+    restart: "no"
+    logging: *default-logging
+    env_file: .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      MLFLOW_MODEL_ALIAS: ${MLFLOW_MODEL_ALIAS:-production}
+      MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-xauusd-market-intelligence}
+    command: ["python", "-m", "src.models.mlflow_registry", "register", "--promote"]
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
+  # ---------- Migrasi skema (one-shot, idempotent terhadap Cloud DATABASE_URL) ----------
   migrate:
-    image: ghcr.io/fiyanz/xauusd-news-sentiment/app:latest
+    image: ghcr.io/fiyanz/xauusd-news-sentiment/migrate:latest
     build:
       context: .
       dockerfile: Dockerfile.app
@@ -53,15 +101,12 @@ services:
     logging: *default-logging
     env_file: .env
     environment:
-      DATABASE_URL: postgres://postgres:***@db:5432/xauusd_market
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL wajib diisi di .env (Cloud PostgreSQL / TiDB Cloud)}
       REPO_ROOT: /app
     # drizzle-kit 0.28 me-resolve `out: "./drizzle"` relatif terhadap CWD,
     # bukan lokasi file config -> harus jalan dari packages/database.
     working_dir: /app/packages/database
     command: ["bunx", "drizzle-kit", "migrate", "--config", "drizzle.config.ts"]
-    depends_on:
-      db:
-        condition: service_healthy
 
   # ---------- Sentiment service (FastAPI + torch CPU, port 8000 internal) ----------
   sentiment:
@@ -69,25 +114,36 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.sentiment
+      target: runtime
     restart: unless-stopped
     init: true
     logging: *default-logging
     env_file: .env
     environment:
       PYTHONUNBUFFERED: "1"
+      MLFLOW_DISABLE_AGENT_HINT: "1"
       REPO_ROOT: /app
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL wajib diisi di .env (Cloud PostgreSQL / TiDB Cloud)}
       ENABLE_NEWS_WATCHER: ${ENABLE_NEWS_WATCHER:-true}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      MLFLOW_MODEL_ALIAS: ${MLFLOW_MODEL_ALIAS:-production}
+      MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-xauusd-market-intelligence}
+      MLFLOW_AUTO_SYNC: ${MLFLOW_AUTO_SYNC:-true}
+      MLFLOW_AUTO_REGISTER: ${MLFLOW_AUTO_REGISTER:-true}
+      MLFLOW_AUTO_PROMOTE: ${MLFLOW_AUTO_PROMOTE:-false}
+      MLFLOW_REQUIRED: ${MLFLOW_REQUIRED:-false}
     volumes:
-      # Satu-satunya mount RW: pipeline menulis artifact ke volume ini.
-      # models/ (120MB) dibake ke image, BUKAN volume.
       - sentiment-data:/app/services/sentiment-analysis/data
       - sentiment-reports:/app/services/sentiment-analysis/reports
+      - sentiment-mlflow-cache:/app/services/sentiment-analysis/models/.mlflow_cache
+    depends_on:
+      mlflow:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 6
-      # Import torch + load model butuh waktu saat start pertama.
       start_period: 90s
 
   # ---------- API Fastify (image app, command api) ----------
@@ -104,13 +160,11 @@ services:
     env_file: .env
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://postgres:***@db:5432/xauusd_market
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL wajib diisi di .env (Cloud PostgreSQL / TiDB Cloud)}
       REPO_ROOT: /app
       SENTIMENT_SERVICE_URL: http://sentiment:8000
       PORT_API: "4000"
     volumes:
-      # READ-ONLY: khusus baca calendar CSV (financial-clients) di path yang
-      # sama dengan repo. Prediksi TIDAK dibaca dari file — lewat HTTP sentiment.
       - sentiment-data:/app/services/sentiment-analysis/data:ro
       - ./.agents/agent-skills:/app/.agents/agent-skills:ro
     depends_on:
@@ -140,15 +194,11 @@ services:
     env_file: .env
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://postgres:***@db:5432/xauusd_market
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL wajib diisi di .env (Cloud PostgreSQL / TiDB Cloud)}
       REPO_ROOT: /app
       SENTIMENT_SERVICE_URL: http://sentiment:8000
       API_INTERNAL_URL: http://api:4000
     volumes:
-      # READ-ONLY: worker meng-ingest news_corpus.jsonl dari path repo
-      # (apps/worker/src/news-db.ts membaca file lokal, bukan HTTP). Tanpa
-      # mount ini ingest dilewati ("corpus tidak ditemukan"). Pola sama
-      # dengan api (calendar CSV); tulis artifact tetap hanya di sentiment.
       - sentiment-data:/app/services/sentiment-analysis/data:ro
     depends_on:
       sentiment:
@@ -156,14 +206,10 @@ services:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      # Worker menulis /tmp/worker-heartbeat (epoch ms) tiap akhir cycle.
-      # Sehat bila mtime file < 20 menit.
       test: ["CMD", "node", "-e", "try{const s=require('fs').statSync('/tmp/worker-heartbeat');process.exit(Date.now()-s.mtimeMs<1200000?0:1)}catch{process.exit(1)}"]
       interval: 30s
       timeout: 5s
       retries: 3
-      # Cycle pertama bisa menunggu sync sentiment sampai ~20 menit
-      # (poll /sync/status timeout 20 menit) sebelum heartbeat pertama.
       start_period: 25m
 
   # ---------- Web Next.js standalone ----------
@@ -172,6 +218,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
+      target: runner
     restart: unless-stopped
     init: true
     logging: *default-logging
@@ -180,7 +227,6 @@ services:
       PORT: "3000"
       HOSTNAME: 0.0.0.0
       PORT_API: "4000"
-      # Dipakai route handler server-side apps/web (proxy SSE, candles, dll).
       API_INTERNAL_URL: http://api:4000
     depends_on:
       api:
@@ -192,13 +238,15 @@ services:
       retries: 5
       start_period: 30s
 
-  # ---------- Reverse proxy publik ----------
+  # ---------- Reverse proxy gateway stack ----------
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - "80:80"
+      # Default bind ke 127.0.0.1:8080 agar tidak bentrok dengan proxy/Cloudflare server.
+      # Isi SERVER_PROXY_NETWORK + compose.server-network.yaml agar zero port host.
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_HTTP_PORT:-8080}:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -215,5 +263,8 @@ services:
 
 volumes:
   pgdata:
+  mlflow-data:
+  mlflow-artifacts:
   sentiment-data:
   sentiment-reports:
+  sentiment-mlflow-cache:

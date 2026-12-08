@@ -58,4 +58,6 @@ services/sentiment-analysis/data/
 # Artefak riset besar (parquet hasil eksperimen, cache embedding)
 services/sentiment-analysis/research/
 services/sentiment-analysis/models/embeddings/
+services/sentiment-analysis/models/.mlflow_cache/
+mlruns/
 research/experiments/**/*.parquet

@@ -114,8 +114,23 @@ def _start_news_watcher_if_enabled() -> threading.Thread | None:
     return thread
 
 
+def _sync_mlflow_on_startup_if_enabled() -> None:
+    if os.environ.get("MLFLOW_AUTO_SYNC", "true").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    from src.models.mlflow_registry import get_tracking_uri, sync_production_models_from_mlflow
+
+    if not get_tracking_uri():
+        return
+    status = sync_production_models_from_mlflow()
+    synced = [
+        k for k, m in (status.get("models") or {}).items() if m.get("source") == "mlflow"
+    ]
+    print(f"[MLflow] Startup sync selesai ({len(synced)} model dari registry: {', '.join(synced) or 'fallback lokal'}).")
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    _sync_mlflow_on_startup_if_enabled()
     watcher = _start_news_watcher_if_enabled()
     try:
         yield
@@ -162,8 +177,48 @@ def _run_sync_background() -> None:
 
 @app.get("/health")
 def health() -> dict:
-    """Liveness sederhana untuk healthcheck container."""
-    return {"status": "ok"}
+    """Liveness service + ringkasan status MLflow Model Registry."""
+    from src.models.mlflow_registry import get_registry_status
+
+    reg = get_registry_status()
+    synced_models = {
+        k: {
+            "source": v.get("source"),
+            "version": v.get("version"),
+        }
+        for k, v in (reg.get("models") or {}).items()
+    }
+    return {
+        "status": "ok",
+        "mlflow": {
+            "enabled": bool(reg.get("enabled")),
+            "alias": reg.get("alias"),
+            "last_sync_utc": reg.get("last_sync_utc"),
+            "synced_models": synced_models,
+        },
+    }
+
+
+@app.get("/models/status")
+def models_status() -> dict:
+    """Status detail model produksi dari MLflow Model Registry / fallback lokal."""
+    from src.models.mlflow_registry import get_registry_status
+
+    return get_registry_status()
+
+
+@app.post("/models/reload")
+def reload_models_from_mlflow(request: Request):
+    """Tarik ulang model ber-alias `@production` dari MLflow Model Registry tanpa restart container."""
+    auth_err = _verify_pipeline_token(request, require_configured=True)
+    if auth_err is not None:
+        return auth_err
+    from src.models.mlflow_registry import _is_truthy, sync_production_models_from_mlflow
+
+    status = sync_production_models_from_mlflow(required=False)
+    if status.get("last_error") and _is_truthy(os.environ.get("MLFLOW_REQUIRED")):
+        return JSONResponse({"status": "unavailable", **status}, status_code=503)
+    return {"status": "ok", **status}
 
 
 @app.post("/sync", status_code=202)

@@ -84,6 +84,98 @@ XAU_CTX_COLS = [
     "pre_news_sentiment_7d",
 ]
 
+HYBRID_RANGE_LGBM_WEIGHT = 0.30
+
+
+def _build_xau_range_lgbm_matrix(
+    df: pd.DataFrame,
+    ev_ids: np.ndarray,
+    z_override: float | None = None,
+    uncert_override: float | None = None,
+) -> np.ndarray:
+    """Bangun matriks fitur tabular Point-in-Time [N, 23] untuk model LightGBM Range Stage 2."""
+    if z_override is not None:
+        z = np.full(len(df), float(np.clip(z_override, -4.0, 4.0)), dtype=float)
+    else:
+        z = np.clip(df["hist_surprise_z"].fillna(0.0).to_numpy(dtype=float), -4.0, 4.0)
+
+    if uncert_override is not None:
+        uncert = np.full(len(df), float(np.clip(uncert_override, 0.2, 5.0)), dtype=float)
+    else:
+        uncert = np.where(df["roll_std_12"].notna() & (df["roll_std_12"] > 0), 1.0, 0.5)
+
+    def _col(name: str, default: float = np.nan) -> np.ndarray:
+        if name in df.columns:
+            return df[name].to_numpy(dtype=float)
+        return np.full(len(df), default, dtype=float)
+
+    cols = [
+        z,
+        np.abs(z),
+        uncert,
+        _col("us10y_level"),
+        _col("us10y_delta_5d"),
+        _col("us10y_delta_20d"),
+        _col("us2y_delta_5d"),
+        _col("us2y_delta_20d"),
+        _col("yield_curve_2s10s"),
+        _col("us2y_minus_fed_rate"),
+        _col("dxy_delta_5d"),
+        _col("dxy_delta_20d"),
+        _col("oil_delta_20d"),
+        _col("xau_ret_5d"),
+        _col("xau_ret_20d"),
+        _col("xau_vol_5d"),
+        _col("xau_ma20_dist"),
+        _col("xau_rsi14_norm"),
+        _col("xau_atr14_pct"),
+        np.nan_to_num(_col("pre_news_sentiment_7d", 0.0), nan=0.0),
+        np.nan_to_num(_col("pre_news_count_7d", 0.0), nan=0.0),
+        _col("fedfunds_implied_delta_bps"),
+        ev_ids.astype(float),
+    ]
+    return np.column_stack(cols).astype(np.float32)
+
+
+def _train_lgbm_range_model(X_tr: np.ndarray, y_range_bps_tr: np.ndarray) -> str | None:
+    """Latih LightGBM dangkal ter-regularisasi untuk log1p(range_bps); kembalikan string model."""
+    if len(X_tr) < 35:
+        return None
+    try:
+        from lightgbm import LGBMRegressor
+    except ImportError:
+        return None
+
+    y_log = np.log1p(np.maximum(y_range_bps_tr, 0.0))
+    model = LGBMRegressor(
+        max_depth=2,
+        num_leaves=4,
+        min_child_samples=15,
+        reg_lambda=5.0,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        learning_rate=0.04,
+        n_estimators=90,
+        random_state=42,
+        verbose=-1,
+    )
+    model.fit(X_tr, y_log)
+    return str(model.booster_.model_to_string())
+
+
+def _predict_lgbm_range_bps(model_str: str | None, X: np.ndarray) -> np.ndarray | None:
+    """Prediksi rentang volatilitas (dalam bps) dari LightGBM model string."""
+    if not model_str:
+        return None
+    try:
+        import lightgbm as lgb
+    except ImportError:
+        return None
+
+    booster = lgb.Booster(model_str=model_str)
+    preds = booster.predict(X)
+    return np.expm1(np.clip(np.asarray(preds, dtype=float), 0.0, 7.5))
+
 
 def _set_deterministic(seed: int = 42) -> None:
     np.random.seed(seed)
@@ -1261,6 +1353,7 @@ def _evaluate_stage2_xau_dl(
     mkt_seq_all = seq_data["mkt_seq"]
     ctx_all = _build_xau_ctx_matrix(hist_df)
     ev_ids_all = hist_df["event_code"].map(EVENT_TO_ID).to_numpy(dtype=np.int64)
+    lgbm_x_all = _build_xau_range_lgbm_matrix(hist_df, ev_ids_all)
     y_bps_all = hist_df["xau_release_bps"].to_numpy(dtype=float)
     y_rng_bps_all = hist_df["xau_release_range_bps"].to_numpy(dtype=float)
     y_pips_all = hist_df["xau_release_pips"].to_numpy(dtype=float)
@@ -1322,6 +1415,9 @@ def _evaluate_stage2_xau_dl(
                 }
             )
 
+        fold_lgbm_str = _train_lgbm_range_model(lgbm_x_all[:tr_end], y_rng_bps_all[:tr_end])
+        lgbm_rbps_te = _predict_lgbm_range_bps(fold_lgbm_str, lgbm_x_all[tr_end:te_end])
+
         for bb in BACKBONES:
             m, sc, bscale, cqr_bps, _ = _train_xau_response_net(
                 bb,
@@ -1333,7 +1429,7 @@ def _evaluate_stage2_xau_dl(
                 epochs=26,
                 seeds=CV_SEEDS,
             )
-            bq, rbps = _predict_xau_response_net(
+            bq, rbps_dl = _predict_xau_response_net(
                 m,
                 sc,
                 bscale,
@@ -1342,6 +1438,10 @@ def _evaluate_stage2_xau_dl(
                 ev_ids_all[tr_end:te_end],
                 cqr_margin_bps=cqr_bps,
             )
+            if lgbm_rbps_te is not None:
+                rbps = (1.0 - HYBRID_RANGE_LGBM_WEIGHT) * rbps_dl + HYBRID_RANGE_LGBM_WEIGHT * lgbm_rbps_te
+            else:
+                rbps = rbps_dl
             pq = bq * te_s2p[:, None]
             rp = rbps * te_s2p
             oos_preds_bps[bb].append((bq, rbps))
@@ -1504,6 +1604,8 @@ def _evaluate_stage2_xau_dl(
     prod_models, prod_scaler, prod_bscale, prod_cqr_bps, prod_hist = _train_xau_response_net(
         best_bb, mkt_seq_all, ctx_all, ev_ids_all, y_bps_all, y_rng_bps_all, epochs=45, seeds=PROD_SEEDS
     )
+    prod_range_lgbm_str = _train_lgbm_range_model(lgbm_x_all, y_rng_bps_all)
+    eff_lgbm_weight = HYBRID_RANGE_LGBM_WEIGHT if prod_range_lgbm_str else 0.0
     return {
         "backbone": best_bb,
         "display_name": best_disp,
@@ -1513,11 +1615,14 @@ def _evaluate_stage2_xau_dl(
         "bps_scale": prod_bscale,
         "pips_scale": prod_bscale,
         "cqr_margin_bps": prod_cqr_bps,
+        "range_lgbm_model_str": prod_range_lgbm_str,
+        "range_lgbm_weight": eff_lgbm_weight,
         "hist_df": hist_df,
         "full_oos_records": full_oos_records,
         "oos_evaluation": {
             "prediction_mode": "continuous_quantile_regression",
             "selected_model": best_disp,
+            "range_model": "hybrid_dl_lgbm" if prod_range_lgbm_str else "dl_only",
             **candidates[best_disp],
             "cqr_margin_bps": round(prod_cqr_bps, 2),
             "candidates": candidates,
@@ -1629,6 +1734,8 @@ def _infer_stage2_xau_dl(
     models_or_model = xau_dl_bundle.get("models") or xau_dl_bundle["model"]
     bps_scale = float(xau_dl_bundle.get("bps_scale") or xau_dl_bundle["pips_scale"])
     cqr_bps = float(xau_dl_bundle.get("cqr_margin_bps", 0.0))
+    range_lgbm_str = xau_dl_bundle.get("range_lgbm_model_str")
+    range_lgbm_w = float(xau_dl_bundle.get("range_lgbm_weight", 0.0))
 
     def _run_counterfactual(z_val: float) -> tuple[np.ndarray, float]:
         ctx_cf = base_ctx.copy()
@@ -1644,7 +1751,15 @@ def _infer_stage2_xau_dl(
             ev_ids,
             cqr_margin_bps=cqr_bps,
         )
-        return bq[0] * scale_to_pips, float(rbps[0]) * scale_to_pips
+        rbps_eff = float(rbps[0])
+        if range_lgbm_str and range_lgbm_w > 0.0:
+            x_cf_lgbm = _build_xau_range_lgbm_matrix(
+                up_row_df, ev_ids, z_override=z_val, uncert_override=uncert
+            )
+            lgbm_rbps = _predict_lgbm_range_bps(range_lgbm_str, x_cf_lgbm)
+            if lgbm_rbps is not None:
+                rbps_eff = (1.0 - range_lgbm_w) * rbps_eff + range_lgbm_w * float(lgbm_rbps[0])
+        return bq[0] * scale_to_pips, rbps_eff * scale_to_pips
 
     q_hawk, rng_hawk = _run_counterfactual(1.0)
     q_in, rng_in = _run_counterfactual(0.0)
@@ -2058,6 +2173,8 @@ def train_and_forecast_events_dl(
             "bps_scale": xau_dl_bundle["bps_scale"],
             "pips_scale": xau_dl_bundle["pips_scale"],
             "cqr_margin_bps": xau_dl_bundle["cqr_margin_bps"],
+            "range_lgbm_model_str": xau_dl_bundle.get("range_lgbm_model_str"),
+            "range_lgbm_weight": float(xau_dl_bundle.get("range_lgbm_weight", 0.0)),
             "oos_evaluation": xau_dl_bundle["oos_evaluation"],
         },
         xau_ckpt_path,
@@ -2088,6 +2205,29 @@ def train_and_forecast_events_dl(
     with open(forecasts_path, "w", encoding="utf-8") as f:
         json.dump(forecasts_payload, f, indent=2)
     _persist_forecasts_to_db(forecasts_payload, eval_payload=eval_payload)
+
+    try:
+        from src.models.mlflow_registry import get_tracking_uri, register_local_models
+
+        if get_tracking_uri() and os.environ.get("MLFLOW_AUTO_REGISTER", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            promote_auto = os.environ.get("MLFLOW_AUTO_PROMOTE", "").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+            mlflow_res = register_local_models(
+                model_keys=("macro_forecaster", "event_response"),
+                promote=promote_auto,
+            )
+            print(f"[MLflow] Auto-register Stage 1 & 2 selesai: {mlflow_res.get('status')}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[MLflow] Peringatan: auto-register model gagal ({type(exc).__name__}: {exc})")
 
     return forecasts_payload
 
@@ -2183,8 +2323,18 @@ def infer_events_from_checkpoints(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Inferensi cepat dari checkpoint .pt tersimpan tanpa melatih ulang Walk-Forward CV."""
-    macro_p = Path(macro_ckpt_path)
-    xau_p = Path(xau_ckpt_path)
+    from src.models.mlflow_registry import resolve_model_artifact_path
+
+    macro_p = (
+        resolve_model_artifact_path("macro_forecaster", macro_ckpt_path)
+        if str(macro_ckpt_path) == DEFAULT_DL_MACRO_CKPT
+        else Path(macro_ckpt_path)
+    )
+    xau_p = (
+        resolve_model_artifact_path("event_response", xau_ckpt_path)
+        if str(xau_ckpt_path) == DEFAULT_DL_XAU_CKPT
+        else Path(xau_ckpt_path)
+    )
     if not macro_p.exists() or not xau_p.exists():
         return train_and_forecast_events_dl(
             calendar_path=calendar_path,
@@ -2258,6 +2408,8 @@ def infer_events_from_checkpoints(
             "bps_scale": xau_ckpt.get("bps_scale") or xau_ckpt.get("pips_scale"),
             "pips_scale": xau_ckpt.get("pips_scale") or xau_ckpt.get("bps_scale"),
             "cqr_margin_bps": xau_ckpt.get("cqr_margin_bps", 0.0),
+            "range_lgbm_model_str": xau_ckpt.get("range_lgbm_model_str"),
+            "range_lgbm_weight": float(xau_ckpt.get("range_lgbm_weight", 0.0)),
             "hist_df": hist_df,
             "oos_evaluation": xau_ckpt.get("oos_evaluation") or {},
         }

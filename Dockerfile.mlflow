@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Dockerfile.mlflow — MLflow Tracking & Model Registry Server (port 5000).
+# Versi mlflow di-pin sama persis dengan mlflow-skinny di services/sentiment-analysis.
+# Default memakai backend store SQLite di volume mlflow-data (tanpa Postgres lokal),
+# dan tetap menyertakan psycopg2 + ca-certificates bila diarahkan ke Postgres eksternal.
+# =============================================================================
+
+FROM python:3.12-slim AS runtime
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    MLFLOW_DISABLE_AGENT_HINT=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    "mlflow==3.18.0" \
+    "psycopg2-binary==2.9.10"
+
+RUN useradd --create-home --uid 10002 mlflowuser \
+ && mkdir -p /mlflow/data /mlflow/artifacts \
+ && chown -R mlflowuser:mlflowuser /mlflow
+
+COPY infra/mlflow/entrypoint.sh /usr/local/bin/mlflow-entrypoint.sh
+RUN chmod +x /usr/local/bin/mlflow-entrypoint.sh
+
+WORKDIR /mlflow
+USER mlflowuser
+
+EXPOSE 5000
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=25s --retries=6 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4)" || exit 1
+
+ENTRYPOINT ["/usr/local/bin/mlflow-entrypoint.sh"]

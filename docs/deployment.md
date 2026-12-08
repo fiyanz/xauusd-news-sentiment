@@ -1,77 +1,71 @@
 # Deployment Runbook — XAUUSD News Sentiment
 
-Panduan deploy produksi ke VPS dengan Docker Compose + image GHCR.
+Panduan deploy produksi ke VPS dengan Docker Compose + MLflow Model Registry + image GHCR.
 Semua perintah di server memakai **`-f compose.yaml`** supaya
 `compose.override.yaml` (dev-only: bind mount source, tsx watch, port debug)
 **tidak ikut terpakai**.
 
+> Cara tercepat & paling aman: gunakan `./scripts/prod-deploy.sh` (atau
+> `./scripts/prod-deploy.sh --build` bila build image langsung di VPS), karena
+> skrip tersebut otomatis mendaftarkan model ke MLflow (`@production`) lebih dulu
+> sebelum menjalankan `sentiment`, `api`, `worker`, `web`, dan `nginx`.
+
 ## 1. Arsitektur
 
 ```
-internet :80
-   └── nginx (nginx:1.27-alpine)
-         ├── /       → web:3000   (Next.js 15 standalone)
-         └── /api/   → api:4000   (Fastify, SSE-aware)
-api ── HTTP ──→ sentiment:8000    (FastAPI + torch CPU, /health /sync /events/forecasts* /events/forecast/refresh /calendar/refresh)
-worker ─ HTTP ─→ sentiment:8000   (cron ingest + sync + /calendar/refresh, image "app" sama dengan api)
-api/worker/migrate/sentiment ──→ db:5432 / PostgreSQL (TiDB Cloud PG saat DATABASE_URL diset)
+Reverse proxy server (port 80/443)
+   ├── Opsi A: loopback 127.0.0.1:8080 (default compose.yaml)
+   └── Opsi B: external network SERVER_PROXY_NETWORK → http://xauusd-gateway:80 (compose.server-network.yaml)
+         └── nginx (gateway internal stack, port container 80)
+               ├── /api/v1/            → api:4000   (Fastify, SSE-aware)
+               ├── /api/market/stream  → web:3000   (Next.js SSE proxy ke Deriv, buffering off)
+               ├── /api/agent/*        → web:3000   (Next.js SSE proxy ke Hermes AI, buffering off)
+               └── /                   → web:3000   (Next.js 15 standalone)
+mlflow (:5000 internal / default host bind 127.0.0.1:5050) ──→ SQLite volume mlflow-data + mlflow-artifacts
+sentiment (:8000 internal) ──→ pull @production dari mlflow:5000 + fallback models/ baked
+api ── HTTP ──→ sentiment:8000 (/health /models/status /models/reload /sync /events/forecasts* /predict/news)
+worker ─ HTTP ─→ sentiment:8000 (cron ingest + sync + /calendar/refresh)
+api/worker/migrate/sentiment ──(TLS ?sslmode=require)──→ Cloud PostgreSQL (DATABASE_URL, mis. TiDB Cloud PG)
 ```
 
-| Image | Isi | Ukuran actual (build lokal) |
+| Image | Isi | Catatan ukuran |
 |---|---|---|
-| `ghcr.io/fiyanz/xauusd-news-sentiment/web` | Next standalone, node:22-slim | ~300 MB (estimasi; belum di-build pass ini) |
-| `ghcr.io/fiyanz/xauusd-news-sentiment/app` (target `runtime`) | api + worker (Node murni), node:22-slim | **1,03 GB** |
-| `ghcr.io/fiyanz/xauusd-news-sentiment/app` (target `migrate`) | + devDeps (drizzle-kit) | **1,33 GB** |
-| `ghcr.io/fiyanz/xauusd-news-sentiment/sentiment` | python:3.12-slim + torch CPU + models dibake | **3,4 GB** |
-| `postgres:16.6-alpine` | database | ~250 MB |
-| `nginx:1.27-alpine` | reverse proxy | ~50 MB |
+| `ghcr.io/fiyanz/xauusd-news-sentiment/web` | Next.js 15 standalone, node:22-slim | ~300 MB |
+| `ghcr.io/fiyanz/xauusd-news-sentiment/app` (`runtime`) | api + worker (Node 22 + ca-certificates) | 1,03 GB |
+| `ghcr.io/fiyanz/xauusd-news-sentiment/migrate` (`migrate`) | `drizzle-kit migrate` one-shot | 1,33 GB |
+| `ghcr.io/fiyanz/xauusd-news-sentiment/sentiment` | python:3.12-slim + torch CPU + mlflow-skinny + ca-certificates + models/reports | ~3,5 GB |
+| `ghcr.io/fiyanz/xauusd-news-sentiment/mlflow` | python:3.12-slim + `mlflow==3.18.0` + ca-certificates | ~350 MB |
+| `nginx:1.27-alpine` | Reverse proxy gateway (SSE-aware) | ~50 MB |
+| `postgres:16.6-alpine` *(opsional `--profile local-db`)* | Tidak dijalankan di produksi default (memakai Cloud DB) | ~250 MB |
 
-Catatan ukuran image:
+### Model Registry MLflow
 
-- **app 1,03 GB** (bukan ~280 MB estimasi awal): `bun install --production`
-  memasang production deps SEMUA workspace termasuk `apps/web`
-  (next/react/sharp ikut terpasang meski tidak dipakai api/worker).
-  Optimisasi opsional ke depan: install ter-filter hanya workspace api/worker.
-- **sentiment 3,4 GB**: torch `2.15.0+cpu` terpasang ~805 MB
-  (`libtorch_cpu.so` 440 MB, tanpa CUDA), `nvidia-nccl-cu13` ~242 MB
-  (tarikan xgboost — sah, bukan CUDA runtime), pyarrow 169 MB,
-  transformers 118 MB, scipy 108 MB, sisanya pandas/sklearn/dll,
-  + models 120 MB dibake + bytecode `.pyc` (start lebih cepat).
-  Verifikasi image: `torch.cuda.is_available() == False`, tidak ada
-  `nvidia-cuda*` di site-packages, `data/` kosong (mount point volume).
+Tiga bundle model di `services/sentiment-analysis/models/` dikelola sebagai **Registered Models** di MLflow dengan alias **`@production`** (bisa diganti lewat `MLFLOW_MODEL_ALIAS`):
 
-- api & worker memakai **satu image `app`**, beda command:
-  `node apps/api/dist/server.js` vs `node apps/worker/dist/index.js`.
-- Repo di-copy ke `/app` (`REPO_ROOT=/app`), struktur path sama dengan repo.
-- Volume named: `pgdata` (Postgres) dan `sentiment-data`
-  (`/app/services/sentiment-analysis/data`): RW di sentiment,
-  **read-only di api** (calendar CSV) **dan worker** (ingest
-  `news_corpus.jsonl` — worker membaca file lokal, bukan HTTP).
-  Tulis artifact pipeline hanya terjadi di container sentiment.
-- `data/` (591 MB) tidak masuk image (`.dockerignore`). **Volume
-  `sentiment-data` WAJIB di-seed dari `data/` repo sebelum deploy pertama**
-  (lihat §5) — pipeline butuh sejarah harga penuh sejak 2010 yang tidak
-  bisa di-backfill yfinance.
+| Model Key | Registered Model Name | Artefak Utama (+ Tambahan) |
+|---|---|---|
+| `macro_forecaster` | `xauusd-macro-forecaster` | `models/dl_macro_forecaster.pt` |
+| `event_response` | `xauusd-event-response` | `models/dl_xau_response.pt` |
+| `news_champion` | `xauusd-news-champion` | `models/champion_fair_model.joblib`, `bucket_reducer.joblib`, `tfidf_vectorizer.joblib` |
+
+- Registrasi bersifat **idempoten** (berbasis tag `artifact_sha256`): jika bobot model tidak berubah, registrasi tidak membuat versi duplikat.
+- Saat container `sentiment` start, ia menarik artefak `@production` ke volume `sentiment-mlflow-cache` (`/models/.mlflow_cache`). Jika `MLFLOW_REQUIRED=true` dan MLflow tidak siap / alias belum ada, startup fail-fast; jika `false` (default), fallback ke `models/` yang dibake di image.
 
 ## 2. Spesifikasi Minimum VPS
 
-- **2 vCPU / 4 GB RAM / 25 GB disk** (torch CPU + Postgres + total image
-  ~5 GB + volume data ~600 MB + ruang build/rollback). Disarankan RAM 4 GB+
-  karena load model sentiment; tambah swap 2 GB bila RAM pas 4 GB.
-  Sync penuh (retrain) bisa memakan CPU beberapa menit — itu normal.
+- **2 vCPU / 4 GB RAM / 25 GB disk** (disarankan **4 GB+ RAM** atau tambah swap 2 GB untuk torch CPU + Postgres + MLflow).
 - OS: Ubuntu 22.04/24.04 LTS (atau Debian 12).
-- Port 80 terbuka (security group/firewall). Port 443 bila menambahkan TLS
-  (di luar scope compose ini — bisa pakai Caddy/Cloudflare di depan nginx).
+- **Bebas bentrok port dengan Docker Compose lain di server**: secara default stack ini tidak membinding port `80`, `443`, `5432`, atau `5000` di host — gateway hanya bind ke `127.0.0.1:8080` dan MLflow ke `127.0.0.1:5050` (atau zero host port bila memakai `compose.server-network.yaml`).
 
 ## 3. Instalasi Docker
 
 ```bash
 curl -fsSL https://get.docker.com | sh
 sudo usermod -aG docker $USER   # logout/login lagi setelah ini
-docker compose version          # pastikan Compose v2 tersedia
+docker compose version          # pastikan Compose v2+ tersedia
 ```
 
-## 4. Kloning Repositori dan Konfigurasi
+## 4. Kloning Repositori dan Konfigurasi `.env`
 
 ```bash
 sudo mkdir -p /opt && sudo chown $USER /opt
@@ -80,249 +74,191 @@ git clone https://github.com/fiyanz/xauusd-news-sentiment.git
 cd xauusd-news-sentiment
 
 cp .env.production.example .env
-nano .env   # WAJIB diisi:
+nano .env
 ```
 
-| Variabel | Keterangan |
-|---|---|
-| `POSTGRES_PASSWORD` | password kuat, mis. `openssl rand -base64 24` |
-| `PIPELINE_SYNC_TOKEN` | token acak panjang (`x-pipeline-token`, constant-time) untuk `/api/v1/pipeline/sync`, `/api/v1/analytics/event-forecasts/refresh?fast=false`, dan validasi internal `sentiment:8000` |
-| `WEB_ORIGIN` | origin web publik (CORS), mis. `https://domain-anda` |
-| `DERIV_APP_ID` / `DERIV_API_TOKEN` | opsional (market data publik Deriv) |
-| `NEWSAPI_AI_KEY` / `NEWS_API_KEY` / `GNEWS_API_KEY` | opsional, dibaca pipeline Python |
+Variabel penting di `.env`:
 
-`DATABASE_URL` (host `db`), `REPO_ROOT=/app`, `SENTIMENT_SERVICE_URL=http://sentiment:8000`,
-dan `NODE_ENV=production` sudah di-set otomatis oleh `compose.yaml`.
-**Jangan pernah commit `.env`** (sudah di `.gitignore`).
+| Variabel | Wajib | Keterangan |
+|---|---|---|
+| `DATABASE_URL` | **Ya** | URL Cloud PostgreSQL (mis. TiDB Cloud PG) lengkap dengan `?sslmode=require`. Tidak memakai container Postgres lokal. |
+| `PIPELINE_SYNC_TOKEN` | **Ya** | Token acak (`openssl rand -hex 32`) untuk header `x-pipeline-token` (`/api/v1/pipeline/sync`, `/events/forecast/refresh?fast=false`, `/models/reload`). |
+| `WEB_ORIGIN` | **Ya** | Origin web publik (CORS API), mis. `https://domain-anda.com`. |
+| `APP_BIND_HOST` / `APP_HTTP_PORT` | Opsional | Default `127.0.0.1` / `8080` untuk gateway `nginx` (aman bila port `80` dipakai proxy server). |
+| `SERVER_PROXY_NETWORK` | Opsional | Nama external Docker network proxy server (mis. `cloudflare_net` / `proxy`). Jika diisi, `prod-deploy.sh` otomatis memakai `compose.server-network.yaml` (alias `xauusd-gateway:80`, zero host port). |
+| `MLFLOW_TRACKING_URI` | Opsional | Default `http://mlflow:5000` (backend SQLite volume `mlflow-data`, host port default `127.0.0.1:5050`). Override bila memakai MLflow server eksternal. |
+| `MLFLOW_MODEL_ALIAS` | Opsional | Default `production` (`@production`). |
+| `MLFLOW_REQUIRED` | Opsional | `false` (fallback lokal) atau `true` (wajib dari MLflow). |
+| `MLFLOW_AUTO_REGISTER` / `MLFLOW_AUTO_PROMOTE` | Opsional | Auto-log run saat full retrain DL (`true`/`false`). |
+| `LLM_CHAT_BASE_URL` / `LLM_CHAT_API_KEY` / `LLM_CHAT_MODEL` | Opsional | Konfigurasi LLM untuk panel **Hermes AI**. |
+| `DECISION_LLM_BASE_URL` / `DECISION_LLM_API_KEY` / `DECISION_LLM_MODEL` | Opsional | Konfigurasi LLM decision engine. |
+| `DERIV_APP_ID` / `DERIV_API_TOKEN` | Opsional | Akun demo/trade Deriv untuk eksekusi & jurnal trade. |
+| `NEWSAPI_AI_KEY` / `NEWS_API_KEY` / `GNEWS_API_KEY` | Opsional | API key berita eksternal untuk pipeline Python. |
 
-> Penting: `POSTGRES_PASSWORD` hanya berlaku saat **inisialisasi volume
-> `pgdata` pertama kali**. Mengganti nilai di `.env` setelah volume terisi
-> TIDAK mengubah password di database (harus `ALTER USER` manual atau
-> reset volume). Simpan password yang dipakai saat init baik-baik.
+## 5. Deployment Awal: Seed Data, Deploy Model ke MLflow, lalu Up Stack
 
-## 5. Deployment Awal dan Seeding Volume
-
-Volume `sentiment-data` fresh = kosong, sedangkan `data/` sengaja tidak
-dibake ke image. Tanpa seeding, pipeline tidak punya sejarah harga penuh
-(`xauusd_h1_complete.csv` 97k baris sejak 2010), corpus berita, dan cache
-embedding — yfinance tidak bisa backfill sejauh itu. **Seed dulu, baru up:**
+Volume `sentiment-data` tidak dibake ke image (591 MB riwayat harga XAUUSD sejak 2010 + corpus berita). **Seed dulu volume tersebut sebelum deploy pertama:**
 
 ```bash
 cd /opt/xauusd-news-sentiment
 
-# 1) Buat volume sesuai nama project compose (name: xauusd-news-sentiment)
+# 1) Buat & seed volume sentiment-data (ownership uid 10001 = appuser)
 docker volume create xauusd-news-sentiment_sentiment-data
-
-# 2) Salin data/ repo ke volume (read-only source), lalu chown ke uid
-#    appuser container sentiment (10001) supaya pipeline bisa menulis.
 docker run --rm \
   -v xauusd-news-sentiment_sentiment-data:/dst \
   -v "$PWD/services/sentiment-analysis/data":/src:ro \
   alpine:3.20 sh -c 'cp -a /src/. /dst/ && chown -R 10001:10001 /dst'
 
-# 3) (Opsional, hanya bila punya backup pgdata dari server lama)
-#    Restore SEBELUM up pertama supaya migrate tidak meng-init skema kosong:
-docker volume create xauusd-news-sentiment_pgdata
-docker run --rm \
-  -v xauusd-news-sentiment_pgdata:/dst \
-  -v "$PWD":/backup:ro alpine:3.20 \
-  sh -c 'tar xzf /backup/pgdata-backup.tar.gz -C /dst'
-#    Atau restore logis via pg_dump/psql setelah db up (lihat §8).
-
-# 4) Pull image + jalankan
-docker compose -f compose.yaml pull
-docker compose -f compose.yaml up -d
+# 2) Jalankan deploy produksi (pull -> deploy model ke MLflow -> up -d -> healthcheck)
+./scripts/prod-deploy.sh
+# Atau bila ingin build Docker image langsung di server:
+# ./scripts/prod-deploy.sh --build
 ```
 
-Urutan startup otomatis (depends_on + healthcheck):
+Urutan yang dijalankan `./scripts/prod-deploy.sh`:
+1. Validasi `.env` (`DATABASE_URL` Cloud & token terisi, tanpa `<GANTI_...>`) dan memastikan `sentiment-data` ada.
+2. Pull (atau build) image `mlflow`, `migrate`, `sentiment`, `app` (`api` & `worker`), `web`, `nginx`.
+3. Start `mlflow` sampai sehat (`mlflow-data` + `mlflow-artifacts`).
+4. Menjalankan `./scripts/deploy-models-mlflow.sh`: container one-shot `mlflow-register` mendaftarkan 3 model ke MLflow dan memasang alias **`@production`**.
+5. Menjalankan `docker compose -f compose.yaml up -d`: `migrate` (migrasi ke Cloud `DATABASE_URL`), `sentiment` (sync model `@production` dari MLflow), `api`, `worker`, `web`, `nginx`.
 
-1. `db` sehat (`pg_isready`) →
-2. `migrate` jalan one-shot (`bunx drizzle-kit migrate`, restart `no`,
-   working_dir `packages/database`) →
-3. `sentiment` sehat (`GET /health`; import torch lama, start_period 90s) →
-4. `api` & `worker` start (setelah migrate `completed_successfully` +
-   sentiment healthy) →
-5. `web` start (setelah api healthy) →
-6. `nginx` start (setelah web + api healthy), publik di port 80.
+## 6. Integrasi dengan Docker Compose Reverse Proxy Server
 
-Migrasi berjalan **otomatis tiap `up -d`** dan idempotent (drizzle mencatat
-migration yang sudah diterapkan di tabel `__drizzle_migrations`).
-
-Worker langsung menjalankan cycle penuh saat start: candles Deriv →
-calendar → COT → `POST /sync` ke sentiment (pipeline berat, beberapa menit,
-retrain model) → ingest corpus ke `news_articles` → tulis heartbeat.
-Jadi prediksi pertama tersedia beberapa menit setelah deploy pertama.
-
-> Catatan build worker: `apps/worker/package.json` belum punya script `build`
-> (start masih `tsx`). `Dockerfile.app` meng-compile worker langsung dengan
-> `bunx tsc -p apps/worker/tsconfig.json` (tsconfig sudah `outDir: dist`),
-> jadi `apps/worker/dist/index.js` tetap dihasilkan. Tambahkan script
-> `"build": "tsc"` ke worker bila ingin `turbo run build` ikut membangunnya.
-
-## 6. Verifikasi
+Jika server Anda sudah menjalankan stack Docker Compose lain (mis. Nginx/Caddy/Traefik yang memegang port `80`/`443`), cek dulu container, network, dan port yang sedang terpakai di VPS:
 
 ```bash
-docker compose -f compose.yaml ps          # semua healthy (worker: lihat catatan)
-curl -fsS http://localhost/api/v1/system/health        # via nginx → api
-curl -fsS http://localhost/ -o /dev/null -w '%{http_code}\n'   # web 200
-curl -fsS 'http://localhost/api/v1/news/latest?limit=5'        # news DB
-# SSE: harus mengalir terus (tick Deriv), bukan putus/buffer:
-curl -N --max-time 15 http://localhost/api/v1/market/xauusd/stream
-# Prediksi macro (api fetch ke sentiment /prediction):
-curl -fsS http://localhost/api/v1/analytics/macro-sentiment/latest
-# Pre-event forecasts, histori, & log eksekusi pipeline (PostgreSQL):
-curl -fsS http://localhost/api/v1/analytics/event-forecasts
-curl -fsS 'http://localhost/api/v1/analytics/event-forecasts/history?limit=10'
-curl -fsS 'http://localhost/api/v1/pipeline/runs?limit=10'
-# Trigger sync manual (token dari .env):
-curl -X POST -H "x-pipeline-token: $PIPELINE_SYNC_TOKEN" \
-     http://localhost/api/v1/pipeline/sync
+docker ps --format 'table {{.Names}}\t{{.Ports}}\t{{.Networks}}'
+docker network ls
+ss -tulpn | grep -E ':80|:443|:5000|:5432|:8080' || true
 ```
 
-- **Health worker**: based on mtime `/tmp/worker-heartbeat` (< 20 menit).
-  Cycle pertama bisa menunggu sync sentiment sampai ~20 menit, jadi
-  `start_period` worker 25 menit — status `starting` di awal itu normal.
-  Cek manual: `docker compose -f compose.yaml exec worker node -e "console.log(require('fs').statSync('/tmp/worker-heartbeat').mtime)"`.
-- Log: `docker compose -f compose.yaml logs -f api worker sentiment`.
-- Status pipeline: `docker compose -f compose.yaml exec sentiment python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8000/sync/status').read().decode())"`.
-  `POST /sync` kedua saat pipeline jalan → 409 (single-flight lock).
-- Pertama kali deploy, `/prediction` dan `/api/v1/news/latest` menjawab
-  `unavailable` sampai sync pertama selesai (worker otomatis trigger saat
-  start, atau trigger manual di atas).
+Pilih salah satu pola integrasi berikut:
 
-## 7. Pembaruan Rilis
+### Opsi A — Forward lewat loopback host (`127.0.0.1:8080`, default)
 
-Push ke `main` → GitHub Actions (`.github/workflows/deploy.yml`) membangun
-3 image (tag `sha-<commit>` + `latest`) ke GHCR. Bila secrets SSH diisi,
-job deploy otomatis: `git pull --ff-only` (ambil compose/nginx terbaru) →
-`docker compose -f compose.yaml pull` → `up -d`. Manual:
+Tidak perlu mengubah `SERVER_PROXY_NETWORK`. Jika port `8080` juga sudah dipakai service lain, cukup ubah `APP_HTTP_PORT="8081"` (atau port kosong lainnya) di `.env`.
+
+**Contoh Caddy (`Caddyfile`):**
+```caddyfile
+xauusd.domain-anda.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+```
+
+**Contoh Nginx host (`server` block):**
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+}
+```
+
+### Opsi B — Join external Docker network server (`SERVER_PROXY_NETWORK="cloudflare_net"`)
+
+Direkomendasikan bila server Anda memakai **Cloudflare Tunnel (`cloudflared`)** atau reverse proxy Docker Compose lain pada network eksternal (misalnya `cloudflare_net` seperti di `kudostack-workspace`). Isi nama network di `.env`:
+```dotenv
+SERVER_PROXY_NETWORK="cloudflare_net"
+```
+Saat `./scripts/prod-deploy.sh` dijalankan, `compose.server-network.yaml` otomatis diaktifkan:
+- Container `nginx` stack ini **tidak membuka port host sama sekali**, dan terhubung ke network `cloudflare_net` dengan hostname DNS **`xauusd-gateway:80`**.
+- Cukup arahkan Cloudflare Tunnel public hostname (atau Nginx/Caddy di network `cloudflare_net`) ke Service URL:
+  - **`http://xauusd-gateway:80`**
+
+```caddyfile
+# Atau jika proxy Caddy/Nginx ada di network cloudflare_net:
+xauusd.domain-anda.com {
+    reverse_proxy xauusd-gateway:80 {
+        flush_interval -1
+    }
+}
+```
+
+### Opsi C — Server sudah punya MLflow / PostgreSQL sendiri
+
+- **MLflow eksternal**: set `MLFLOW_TRACKING_URI="https://mlflow.internal"` (atau URL container MLflow server Anda) di `.env`, lalu deploy model dengan `./scripts/deploy-models-mlflow.sh`.
+- **PostgreSQL eksternal**: uncomment dan isi `DATABASE_URL="postgres://user:pass@host:5432/xauusd_market"` di `.env`.
+
+## 7. Mengakses MLflow UI & Hot-Reload Model
+
+Karena port MLflow default hanya bind di `127.0.0.1:5050` di server, buka via SSH tunnel dari laptop:
+
+```bash
+ssh -N -L 5050:127.0.0.1:5050 user@ip-vps
+# Lalu buka di browser lokal: http://127.0.0.1:5050
+```
+
+Saat ada model baru di MLflow Registry (setelah `./scripts/deploy-models-mlflow.sh --force` atau promosi versi di UI MLflow), `sentiment` bisa memuat ulang tanpa restart container:
+
+```bash
+docker compose -f compose.yaml exec sentiment python -c "
+import os, urllib.request
+req = urllib.request.Request(
+  'http://127.0.0.1:8000/models/reload',
+  method='POST',
+  headers={'x-pipeline-token': os.environ['PIPELINE_SYNC_TOKEN']},
+)
+print(urllib.request.urlopen(req).read().decode())
+"
+```
+
+## 8. Verifikasi Pasca-Deploy
+
+```bash
+docker compose -f compose.yaml ps
+# Jika memakai external network: tambahkan `-f compose.server-network.yaml`
+curl -fsS http://127.0.0.1:8080/api/v1/system/health   # (Opsi A loopback)
+curl -fsS http://127.0.0.1:8080/ -o /dev/null -w '%{http_code}\n'
+# Cek status sinkronisasi model MLflow di container sentiment:
+docker compose -f compose.yaml exec -T sentiment \
+  python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/models/status').read().decode())"
+# Verifikasi SSE live stream (tidak ter-buffer nginx):
+curl -N --max-time 10 http://127.0.0.1:8080/api/v1/market/xauusd/stream
+```
+
+## 9. Pembaruan Rilis & CI/CD
+
+Push ke branch `main` memicu GitHub Actions (`.github/workflows/deploy.yml`) untuk membangun 4 image (`web`, `app`, `sentiment`, `mlflow`) ke GHCR. Jika secrets SSH diisi (`SSH_HOST`, `SSH_USER`, `SSH_KEY`, `DEPLOY_PATH`), job `deploy` otomatis menjalankan `git pull --ff-only` lalu `./scripts/prod-deploy.sh --skip-seed-check`.
+
+Untuk update manual di server:
 
 ```bash
 cd /opt/xauusd-news-sentiment
-git pull --ff-only             # ambil compose.yaml/nginx.conf terbaru
-docker compose -f compose.yaml pull
-docker compose -f compose.yaml up -d     # recreate yang berubah; migrate jalan lagi (idempotent)
-docker compose -f compose.yaml ps
+git pull --ff-only
+./scripts/prod-deploy.sh
 ```
 
-### Rollback ke commit tertentu
+## 10. Backup & Perlindungan Data
 
-Image di-tag `sha-<commit>` (lihat tab Packages di GitHub). Rollback = pin
-tag sha di `compose.yaml` (atau override sementara), mis.:
+- **JANGAN pernah menjalankan `docker compose down -v`** kecuali memang ingin menghapus volume MLflow (`mlflow-data`, `mlflow-artifacts`), dataset (`sentiment-data`), laporan (`sentiment-reports`), dan cache model (`sentiment-mlflow-cache`).
+- Data aplikasi tersimpan aman di **Cloud PostgreSQL** (`DATABASE_URL`), bukan di container lokal — gunakan mekanisme backup/snapshot dari provider cloud database Anda (atau `pg_dump "$DATABASE_URL"`).
+- Backup volume MLflow (`mlflow-data` + `mlflow-artifacts`):
 
 ```bash
-# pin sementara tanpa edit file (override shell):
-TAG=sha-<commit-lama>
-sed -i "s#app:latest#app:$TAG#g; s#web:latest#web:$TAG#g; s#sentiment:latest#sentiment:$TAG#g" compose.yaml
-docker compose -f compose.yaml pull
-docker compose -f compose.yaml up -d
-# setelah inspeksi: git checkout -- compose.yaml  (kembalikan ke :latest)
+docker run --rm -v xauusd-news-sentiment_mlflow-data:/data -v "$PWD":/backup alpine:3.20 \
+  tar czf /backup/mlflow-data-$(date +%F).tar.gz -C /data .
+docker run --rm -v xauusd-news-sentiment_mlflow-artifacts:/data -v "$PWD":/backup alpine:3.20 \
+  tar czf /backup/mlflow-artifacts-$(date +%F).tar.gz -C /data .
 ```
 
-Rollback migration TIDAK otomatis — bila skema berubah tidak-kompatibel,
-pulihkan dulu (lihat §8) atau siapkan migration down manual.
-
-## 8. Pengelolaan Data dan Perintah Destruktif
-
-- **`docker compose down -v` MENGHAPUS `pgdata` DAN `sentiment-data`** —
-  semua berita ter-ingest, hasil sync, dan prediksi hilang permanen.
-  Jangan pernah pakai `-v` kecuali memang ingin reset total (konfirmasi dulu!).
-  Restart biasa cukup: `docker compose -f compose.yaml down` (tanpa `-v`)
-  atau `docker compose -f compose.yaml restart`.
-- `docker volume rm` / `docker volume prune` pada volume project ini sama
-  destruktifnya — hindari.
-- Menghapus `sentiment-data` = mengulang seeding §5 + sync penuh (unduh
-  berita + training ulang, berat). `models/` dibake ke image sentiment jadi
-  tidak terpengaruh hapus volume.
-- Backup sebelum operasi berisiko:
-
-```bash
-docker compose -f compose.yaml exec db pg_dump -U postgres xauusd_market > backup-$(date +%F).sql
-docker run --rm -v xauusd-news-sentiment_sentiment-data:/data -v "$PWD":/backup alpine:3.20 \
-  tar czf /backup/sentiment-data-$(date +%F).tar.gz -C /data .
-```
-
-Restore backup logis (setelah db up):
-
-```bash
-docker compose -f compose.yaml exec -T db psql -U postgres -d xauusd_market < backup-YYYY-MM-DD.sql
-```
-
-## 9. Secrets GitHub Actions
-
-Settings repo → Secrets and variables → Actions:
-
-| Secret | Wajib | Isi |
-|---|---|---|
-| `GITHUB_TOKEN` | otomatis | diprovide GitHub; `permissions: packages: write` sudah di workflow |
-| `SSH_HOST` | opsional | host/IP VPS |
-| `SSH_USER` | opsional | user SSH deploy (anggota group docker) |
-| `SSH_KEY` | opsional | private key SSH (pasangan public key di `~/.ssh/authorized_keys` VPS) |
-| `DEPLOY_PATH` | opsional | path repo di VPS (clone git, mis. `/opt/xauusd-news-sentiment`) |
-
-Bila secrets SSH kosong, job deploy **dilewati dengan anggun** (build & push
-image tetap jalan); deploy manual pakai §7. Buat key deploy khusus:
-
-```bash
-ssh-keygen -t ed25519 -f deploy_key -N ''
-# deploy_key.pub → authorized_keys VPS; deploy_key (isi penuh) → secret SSH_KEY
-```
-
-Pastikan image GHCR bisa di-pull VPS: package visibility **public**, atau
-`docker login ghcr.io` di VPS dengan PAT `read:packages` bila private.
-`DEPLOY_PATH` harus clone git yang bersih (job deploy menjalankan
-`git pull --ff-only`; edit lokal di VPS membuat deploy gagal aman).
-
-## 10. Lingkungan Pengembangan Docker
+## 11. Lingkungan Pengembangan Docker
 
 ```bash
 docker compose up --build        # otomatis load compose.override.yaml (dev)
 docker compose watch             # sync source + rebuild bila lockfile berubah
 ```
 
-Override dev: bind mount source, `tsx watch` (api/worker), `next dev` (web),
-`uvicorn --reload` (sentiment), port debug 3000/4000/8000/5432 dibuka ke host.
-Jangan pakai mode ini di server.
+Mode dev membuka port `3000` (web), `4000` (api), `5000` (mlflow UI), `8000` (sentiment), `8080` (nginx), dan `5432` (postgres) di host. Jangan pakai mode ini di server produksi.
 
-## 11. Catatan Teknis dan Keterbatasan
+## 12. Catatan Teknis
 
-- **Node type stripping**: `packages/*` menunjuk `main` ke `src/index.ts`
-  (gaya bun). Runtime `node:22-slim` (≥ 22.18, terverifikasi 22.23.5) memuat
-  entry TS via type stripping native; `Dockerfile.app` menyalin hasil `tsc`
-  ke sebelah `src/` supaya import relatif NodeNext (`./schema.js`) resolve.
-  `NODE_OPTIONS=--experimental-transform-types` sudah di-set di image.
-  **Terverifikasi di smoke test**: api health 200 dari dalam container.
-- **bun install di Docker (penting untuk yang mengubah Dockerfile)**:
-  1. `WORKDIR /app` dibuat root; `COPY --chown` hanya meng-chown file yang
-     disalin, bukan direktorinya. Tanpa `RUN chown -R bun:bun /app` sebelum
-     `USER bun`, `bun install` gagal `ENOENT failed to link` (477 packages).
-  2. Default linker bun 1.4 = isolated: `@types/node` hanya ada di workspace
-     yang mendeklarasikannya; `packages/database` tidak → tsc gagal TS2580.
-     Solusi: `bun install --frozen-lockfile --linker=hoisted` (semua stage).
-  3. drizzle-kit 0.28 me-resolve `out: "./drizzle"` relatif CWD, bukan lokasi
-     config → service migrate harus `working_dir: /app/packages/database`.
-- **Worker & corpus berita**: worker meng-ingest `news_corpus.jsonl` dari
-  file lokal (`REPO_ROOT/services/sentiment-analysis/data/processed/`),
-  maka compose me-mount `sentiment-data` **read-only** di worker (pola sama
-  dengan api untuk calendar CSV). Tulis artifact tetap hanya di sentiment.
-- **Web hardcoded `localhost:4000`**: `apps/web/src/app/page.tsx` (client
-  component) masih fetch `http://localhost:4000/...` langsung dari browser —
-  di produksi panggilan itu gagal dan jatuh ke fallback (semua ada
-  `.catch(() => null)`). Route handler server-side sudah benar memakai
-  `API_INTERNAL_URL` (di-set `http://api:4000`). Rekomendasi: ganti fetch
-  browser ke path relatif `/api/v1/...` (sudah diproxy nginx) — di luar scope
-  infra, perlu perubahan `apps/web/src`.
-- **Anomali SCRAM host dev (bukan masalah stack)**: pada host dev
-  (kernel 6.18-cachyos, Intel i5-12600H) ditemukan perilaku SCRAM postgres
-  tidak konsisten: proof client psql/postgres-js menyimpang dari RFC 7677
-  padahal primitif crypto teruji benar, dan beberapa server alpine menerima
-  password apa pun. Klien dengan proof benar (python, terverifikasi RFC)
-  berhasil auth ke db compose. Smoke test lokal memakai workaround
-  `POSTGRES_HOST_AUTH_METHOD=*** + image debian (file scratch
-  `compose.smoke.yaml`); **compose.yaml produksi tetap scram-sha-256**.
-  Bila di VPS menemukan `28P01 password authentication failed` padahal password
-  benar: cek versi kernel/image, coba image postgres varian debian, dan
-  verifikasi dengan klien SCRAM independen sebelum menyalahkan konfigurasi.
-- Healthcheck nginx memakai `wget` busybox (ada di image alpine).
-- Semua container app berjalan **non-root** (`node`/`bun`/`appuser`),
-  `init: true` untuk signal handling, log dibatasi 10 MB × 3 file.
+- **Node type stripping (`packages/*`)**: Runtime `node:22-slim` memakai `NODE_OPTIONS=--experimental-transform-types`, dengan hasil `tsc` disalin ke sebelah `src/` di `Dockerfile.app`.
+- **Bun Docker linker & ownership**: Semua Dockerfile JS/TS memakai `chown -R bun:bun /app` sebelum `USER bun` dan `bun install --frozen-lockfile --linker=hoisted`; `migrate` berjalan dari `working_dir: /app/packages/database`.
+- **Nginx SSE Proxy**: `/api/v1/`, `/api/market/stream`, dan `/api/agent/*` memiliki blok `location` khusus dengan `proxy_buffering off` dan timeout 3600 detik agar streaming Deriv & Hermes AI tidak putus atau tertahan buffer.
+- **Semua container berjalan non-root** (`node`, `bun`, `appuser`, `mlflowuser`) dengan log rotation 10 MB × 3 file.

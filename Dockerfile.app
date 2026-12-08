@@ -116,6 +116,10 @@ FROM node:22-slim AS runtime
 ENV NODE_ENV=production \
     REPO_ROOT=/app \
     NODE_OPTIONS="--experimental-transform-types --disable-warning=ExperimentalWarning"
+# Root CA untuk koneksi TLS Cloud PostgreSQL (?sslmode=require) & LLM HTTPS.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # Manifest + node_modules production (termasuk store .bun dan symlink
 # workspace relatif) dari stage prod-deps.

@@ -90,6 +90,8 @@ services:
   sentiment:
     working_dir: /app/services/sentiment-analysis
     command: ["uvicorn", "src.serve:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    environment:
+      MLFLOW_REQUIRED: "false"
     ports:
       - "8000:8000"
     volumes:
@@ -101,3 +103,11 @@ services:
           target: /app/services/sentiment-analysis/src
         - action: rebuild
           path: ./services/sentiment-analysis/uv.lock
+
+  mlflow:
+    ports:
+      - "5000:5000"
+
+  nginx:
+    ports:
+      - "8080:80"

@@ -32,6 +32,11 @@ RUN uv sync --frozen --no-dev
 # ---------- Runtime: hanya .venv jadi + artifact yang dibutuhkan ----------
 FROM python:3.12-slim AS runtime
 
+# Root CA untuk HTTPS (yfinance/RSS/BLS/MLflow) & TLS Cloud DB (?sslmode=require).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
 # User non-root untuk menjalankan service.
 RUN useradd --create-home --uid 10001 appuser
 
@@ -43,6 +48,8 @@ COPY --from=builder --chown=appuser:appuser /app/services/sentiment-analysis/.ve
 # Source + model champion + embeddings dibake ke image (bukan volume).
 COPY --chown=appuser:appuser services/sentiment-analysis/src ./src
 COPY --chown=appuser:appuser services/sentiment-analysis/models ./models
+COPY --chown=appuser:appuser services/sentiment-analysis/reports/event_forecast_eval.json \
+     services/sentiment-analysis/reports/significance.json ./reports/
 COPY --chown=appuser:appuser services/sentiment-analysis/pyproject.toml \
      services/sentiment-analysis/uv.lock \
      services/sentiment-analysis/config.yaml ./
@@ -52,11 +59,13 @@ COPY --chown=appuser:appuser services/sentiment-analysis/pyproject.toml \
 # reports/ juga harus ada & writable: pipeline menulis laporan evaluasi
 # (reports/phase_model_results.json dll) relatif terhadap cwd; tanpa ini
 # step retrain gagal PermissionError dan training dilewati.
-RUN mkdir -p data/processed reports && chown -R appuser:appuser data reports
+RUN mkdir -p data/processed reports models/.mlflow_cache \
+ && chown -R appuser:appuser data reports models/.mlflow_cache
 
 ENV PATH="/app/services/sentiment-analysis/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    MLFLOW_DISABLE_AGENT_HINT=1
 
 USER appuser
 

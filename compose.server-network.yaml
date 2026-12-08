@@ -1,0 +1,30 @@
+# =============================================================================
+# compose.server-network.yaml — overlay produksi saat server sudah memiliki
+# reverse proxy / Cloudflare Tunnel (`cloudflare_net`) pada Docker Compose lain.
+#
+# Efek overlay ini:
+#   1. Menghapus port binding host dari service `nginx` (`ports: !reset []`),
+#      sehingga ZERO port bentrok di host.
+#   2. Menghubungkan `nginx` ke network eksternal `${SERVER_PROXY_NETWORK:-cloudflare_net}`
+#      dengan DNS alias `xauusd-gateway` (Cloudflare Tunnel / proxy server cukup
+#      meneruskan traffic ke `http://xauusd-gateway:80`).
+#
+# Cara pakai manual:
+#   docker compose -f compose.yaml -f compose.server-network.yaml up -d
+# (Atau otomatis aktif jika SERVER_PROXY_NETWORK diisi di .env saat menjalankan
+# `./scripts/prod-deploy.sh`.)
+# =============================================================================
+
+services:
+  nginx:
+    ports: !reset []
+    networks:
+      default: {}
+      server_proxy:
+        aliases:
+          - xauusd-gateway
+
+networks:
+  server_proxy:
+    name: ${SERVER_PROXY_NETWORK:-cloudflare_net}
+    external: true
