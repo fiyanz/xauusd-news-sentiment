@@ -325,13 +325,22 @@ def sync_status() -> dict:
 
 @app.get("/prediction")
 def prediction():
-    """Kembalikan prediksi terbaru dari PostgreSQL atau fallback latest_prediction.json."""
-    return _read_eval_db_or_file(
+    """Kembalikan prediksi terbaru dari PostgreSQL, file JSON, atau hitung live dari DB."""
+    res = _read_eval_db_or_file(
         "latest_prediction",
         _PREDICTION_PATH,
         "latest_prediction belum tersedia di database maupun disk.",
         "gagal membaca prediksi",
     )
+    if res.status_code == 200:
+        return res
+
+    from src.models.predict import compute_live_prediction_from_db
+
+    live_pred = compute_live_prediction_from_db()
+    if live_pred is not None:
+        return JSONResponse(live_pred)
+    return res
 
 
 @app.get("/significance")

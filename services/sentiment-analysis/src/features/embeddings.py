@@ -13,7 +13,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Callable
+import threading
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -34,12 +35,27 @@ REDUCER_META_PATH = os.path.join(REDUCER_DIR, "bucket_reducer_meta.json")
 
 EncodeFn = Callable[[list[str]], np.ndarray]
 
+_ENCODER_LOCK = threading.Lock()
+_ENCODER_CACHE: dict[str, Any] = {}
+
 
 def _load_encoder(model_name: str = DEFAULT_MODEL):
-    """Lazy-load SentenceTransformer (butuh torch)."""
-    from sentence_transformers import SentenceTransformer
+    """Lazy-load SentenceTransformer dengan singleton cache per-proses (hindari reload per HTTP request)."""
+    with _ENCODER_LOCK:
+        cached = _ENCODER_CACHE.get(model_name)
+        if cached is not None:
+            return cached
+        from sentence_transformers import SentenceTransformer
 
-    return SentenceTransformer(model_name)
+        local_only = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes")
+        try:
+            model = SentenceTransformer(model_name, local_files_only=local_only)
+        except Exception:
+            if local_only:
+                raise
+            model = SentenceTransformer(model_name)
+        _ENCODER_CACHE[model_name] = model
+        return model
 
 
 def load_reducer_meta(path: str = REDUCER_META_PATH) -> dict:

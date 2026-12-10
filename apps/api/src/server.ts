@@ -8,6 +8,7 @@ import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { FinancialClient, createHttpSentimentPeer } from "@repo/financial-clients";
+import { createDrizzleCandleReader, queryEconomicCalendarFromDb } from "@repo/database";
 
 /** Muat `.env` dari repo root (turbo menjalankan task dengan cwd = package). */
 function loadEnv(): void {
@@ -53,7 +54,10 @@ const { default: pipelineRoutes } = await import("./routes/pipeline.js");
 const { default: agentRoutes } = await import("./routes/agent.js");
 
 const fastify = Fastify({ logger: true });
-const client = new FinancialClient();
+const client = new FinancialClient({
+  calendarDbLoader: queryEconomicCalendarFromDb,
+  candleDbPort: createDrizzleCandleReader("XAUUSD"),
+});
 const sentimentPeer = createHttpSentimentPeer();
 
 /**

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Timeframe, COTReport } from "@repo/types";
-import { fetchExpertCandles, parseCsvLine } from "./candle-repository.js";
+import { fetchExpertCandles, getCandles, parseCsvLine, type CandleDbPort } from "./candle-repository.js";
 import type { XauusdCandle } from "./candle-repository.js";
 import {
   loadEconomicCalendarFromCsv,
@@ -86,23 +86,51 @@ function parseCotReport(text: string): COTReport | null {
   return null;
 }
 
+export interface FinancialClientPorts {
+  calendarDbLoader?: (limit?: number) => Promise<EconomicCalendarRaw[]>;
+  candleDbPort?: CandleDbPort;
+}
+
 export class FinancialClient {
+  private readonly calendarDbLoader?: (limit?: number) => Promise<EconomicCalendarRaw[]>;
+  private readonly candleDbPort?: CandleDbPort;
+
+  constructor(ports: FinancialClientPorts = {}) {
+    this.calendarDbLoader = ports.calendarDbLoader;
+    this.candleDbPort = ports.candleDbPort;
+  }
+
   /**
-   * Delegate tipis ke candle-repository: CSV expert -> estimasi H1 -> kosong.
+   * Delegate ke candle-repository: DB PostgreSQL (bila port disuntikkan) -> CSV -> estimasi H1.
    */
   async fetchXauusdCandles(
     timeframe: Timeframe = "15m",
     limit: number = 300,
     to?: number
   ): Promise<XauusdCandle[]> {
+    if (this.candleDbPort) {
+      const win = await getCandles(timeframe, limit, to, { db: this.candleDbPort });
+      if (win.data.length > 0) {
+        return win.data as unknown as XauusdCandle[];
+      }
+    }
     return fetchExpertCandles(timeframe, limit, to);
   }
 
   /**
-   * Kalender ekonomi nyata dari `economic_calendar_enriched.csv` lewat
-   * modul kanonik `calendar-repository`.
+   * Kalender ekonomi: DB PostgreSQL (bila loader disuntikkan) -> fallback CSV repository.
    */
   async fetchEconomicCalendar(limit?: number): Promise<EconomicCalendarRaw[]> {
+    if (this.calendarDbLoader) {
+      try {
+        const rows = await this.calendarDbLoader(limit);
+        if (rows.length > 0) {
+          return rows;
+        }
+      } catch {
+        // Fallback ke CSV repository bila DB sementara tidak tersedia.
+      }
+    }
     return loadEconomicCalendarFromCsv({ limit }).map(toEconomicCalendarRaw);
   }
 

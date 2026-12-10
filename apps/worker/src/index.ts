@@ -16,6 +16,7 @@ import {
   db,
   sql,
   createDrizzleCandleReader,
+  queryEconomicCalendarFromDb,
   eventTypes,
   economicReleases,
   eventReactions,
@@ -26,7 +27,10 @@ import { ingestNewsCorpus } from "./news-db.js";
 import { healAllCandleGaps } from "./candle-gap-service.js";
 import { createWorkerOrchestrator, type CollectionLogInput } from "./orchestrator.js";
 
-const client = new FinancialClient();
+const client = new FinancialClient({
+  calendarDbLoader: queryEconomicCalendarFromDb,
+  candleDbPort: createDrizzleCandleReader("XAUUSD"),
+});
 const sentimentPeer = createHttpSentimentPeer();
 
 const API_INTERNAL_URL = (

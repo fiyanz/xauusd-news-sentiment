@@ -3,7 +3,7 @@ import { apiBaseUrl } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
 
-const API_TIMEOUT_MS = 16_000;
+const API_TIMEOUT_MS = 26_000;
 const DISCLAIMER = "FR-10: Research Analytics Only • Non-Advisory";
 
 export async function POST(request: Request) {

@@ -123,3 +123,69 @@ def test_predict_news_uses_db_market_context_snapshot_without_parquet(
     assert res["current_price"] == 2680.0
     assert res["inference_mode"] == "fast_existing_model"
     assert res["sentiment_adds_value"] is False
+
+
+def test_prediction_endpoint_computes_live_from_db_when_snapshot_and_file_missing(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    import pandas as pd
+
+    monkeypatch.setenv("STATELESS_DB_FIRST", "true")
+    monkeypatch.setenv("DB_AUTO_BOOTSTRAP", "false")
+    monkeypatch.setenv("ENABLE_NEWS_WATCHER", "false")
+    monkeypatch.setenv("MLFLOW_AUTO_SYNC", "false")
+    monkeypatch.setattr(serve_mod, "_PREDICTION_PATH", tmp_path / "missing_pred.json")
+    monkeypatch.setattr(
+        "src.models.predict.DEFAULT_BUCKETED_FEATURES_PARQUET",
+        str(tmp_path / "missing_bucketed.parquet"),
+    )
+
+    monkeypatch.setattr("src.db.is_db_configured", lambda: True)
+    monkeypatch.setattr("src.db.load_latest_model_evaluation", lambda eval_type: None)
+    monkeypatch.setattr("src.db.record_model_evaluation", lambda *a, **kw: "eval-live-1")
+    monkeypatch.setattr(
+        "src.db.load_news_articles_records",
+        lambda limit=None: [
+            {
+                "title": "Gold climbs on softer US yields",
+                "summary": "Bullion supported ahead of CPI.",
+                "overall_sentiment_score": 0.3,
+            }
+        ],
+    )
+    candle_limits: list[int | None] = []
+    macro_limits: list[int | None] = []
+
+    def fake_candles(timeframe="1h", limit=None):
+        candle_limits.append(limit)
+        return pd.DataFrame(
+            [
+                {"time": "2026-12-10 04:00:00+00:00", "close": 2670.0},
+                {"time": "2026-12-10 05:00:00+00:00", "close": 2675.0},
+                {"time": "2026-12-10 06:00:00+00:00", "close": 2682.5},
+            ]
+        )
+
+    def fake_macro(limit_days=None):
+        macro_limits.append(limit_days)
+        return None
+
+    monkeypatch.setattr("src.db.load_price_candles_df", fake_candles)
+    monkeypatch.setattr("src.db.load_macro_daily_df", fake_macro)
+    monkeypatch.setattr(
+        "src.features.embeddings._load_encoder",
+        lambda *a, **kw: type(
+            "FakeEncoder",
+            (),
+            {"encode": staticmethod(lambda texts, **kw: np.zeros((len(texts), 384), dtype=float))},
+        )(),
+    )
+
+    with TestClient(serve_mod.app) as client:
+        res = client.get("/prediction")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["status"] == "success"
+        assert body["current_price"] == 2682.5
+        assert candle_limits == [60]
+        assert macro_limits == [5]

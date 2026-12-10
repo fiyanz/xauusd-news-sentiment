@@ -381,7 +381,7 @@ const analyticsRoutes: FastifyPluginAsync<{
       });
     }
 
-    const res = await sentimentPeer.predictNews(body, { timeoutMs: 15_000 });
+    const res = await sentimentPeer.predictNews(body, { timeoutMs: 25_000 });
     if (res.ok) {
       return {
         ...res.data,

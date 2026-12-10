@@ -683,20 +683,33 @@ def upsert_macro_daily_df(df: pd.DataFrame) -> int:
     return _run_with_retry(_op)
 
 
-def load_macro_daily_df() -> pd.DataFrame | None:
+def load_macro_daily_df(limit_days: int | None = None) -> pd.DataFrame | None:
     if not is_db_configured():
         return None
+    safe_limit = int(limit_days) if limit_days is not None and int(limit_days) > 0 else None
 
     def _op(conn: "psycopg.Connection[Any]") -> pd.DataFrame | None:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT obs_date, series_code, raw_close, close, delta_1d, delta_5d, lag_1d, is_simulated
-                FROM macro_daily_observations
-                ORDER BY obs_date ASC
-                """
-            )
-            fetched = cur.fetchall()
+            if safe_limit is not None:
+                cur.execute(
+                    """
+                    SELECT obs_date, series_code, raw_close, close, delta_1d, delta_5d, lag_1d, is_simulated
+                    FROM macro_daily_observations
+                    ORDER BY obs_date DESC
+                    LIMIT %s
+                    """,
+                    (safe_limit * 12,),
+                )
+                fetched = list(reversed(cur.fetchall()))
+            else:
+                cur.execute(
+                    """
+                    SELECT obs_date, series_code, raw_close, close, delta_1d, delta_5d, lag_1d, is_simulated
+                    FROM macro_daily_observations
+                    ORDER BY obs_date ASC
+                    """
+                )
+                fetched = cur.fetchall()
         if not fetched:
             return None
         row_dicts = [
@@ -1296,24 +1309,41 @@ def _format_utc_str(val: Any) -> str:
     return str(val or "")
 
 
-def load_price_candles_df(timeframe: str = "1h") -> pd.DataFrame | None:
-    """Ambil OHLCV `price_candles` tersortir kronologis dari PostgreSQL untuk bootstrap CSV."""
+def load_price_candles_df(
+    timeframe: str = "1h",
+    limit: int | None = None,
+) -> pd.DataFrame | None:
+    """Ambil OHLCV `price_candles` tersortir kronologis dari PostgreSQL."""
     if not is_db_configured():
         return None
     tf = str(timeframe or "1h").strip()
+    safe_limit = int(limit) if limit is not None and int(limit) > 0 else None
 
     def _op(conn: "psycopg.Connection[Any]") -> pd.DataFrame | None:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT timestamp_utc, open, high, low, close, volume, source
-                FROM price_candles
-                WHERE symbol = 'XAUUSD' AND timeframe = %s
-                ORDER BY timestamp_utc ASC
-                """,
-                (tf,),
-            )
-            rows = cur.fetchall()
+            if safe_limit is not None:
+                cur.execute(
+                    """
+                    SELECT timestamp_utc, open, high, low, close, volume, source
+                    FROM price_candles
+                    WHERE symbol = 'XAUUSD' AND timeframe = %s
+                    ORDER BY timestamp_utc DESC
+                    LIMIT %s
+                    """,
+                    (tf, safe_limit),
+                )
+                rows = list(reversed(cur.fetchall()))
+            else:
+                cur.execute(
+                    """
+                    SELECT timestamp_utc, open, high, low, close, volume, source
+                    FROM price_candles
+                    WHERE symbol = 'XAUUSD' AND timeframe = %s
+                    ORDER BY timestamp_utc ASC
+                    """,
+                    (tf,),
+                )
+                rows = cur.fetchall()
         if not rows:
             return None
         records = []
@@ -1376,23 +1406,38 @@ def load_macro_monthly_df() -> pd.DataFrame | None:
     return _run_with_retry(_op)
 
 
-def load_news_articles_records() -> list[dict[str, Any]] | None:
-    """Ambil seluruh artikel berita tersortir kronologis dari `news_articles`."""
+def load_news_articles_records(limit: int | None = None) -> list[dict[str, Any]] | None:
+    """Ambil artikel berita tersortir kronologis dari `news_articles`."""
     if not is_db_configured():
         return None
+    safe_limit = int(limit) if limit is not None and int(limit) > 0 else None
 
     def _op(conn: "psycopg.Connection[Any]") -> list[dict[str, Any]] | None:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, url, title, summary, publisher, source_feed,
-                       time_published_utc, sentiment_score, sentiment_label,
-                       sentiment_lm, topics
-                FROM news_articles
-                ORDER BY time_published_utc ASC
-                """
-            )
-            rows = cur.fetchall()
+            if safe_limit is not None:
+                cur.execute(
+                    """
+                    SELECT id, url, title, summary, publisher, source_feed,
+                           time_published_utc, sentiment_score, sentiment_label,
+                           sentiment_lm, topics
+                    FROM news_articles
+                    ORDER BY time_published_utc DESC
+                    LIMIT %s
+                    """,
+                    (safe_limit,),
+                )
+                rows = list(reversed(cur.fetchall()))
+            else:
+                cur.execute(
+                    """
+                    SELECT id, url, title, summary, publisher, source_feed,
+                           time_published_utc, sentiment_score, sentiment_label,
+                           sentiment_lm, topics
+                    FROM news_articles
+                    ORDER BY time_published_utc ASC
+                    """
+                )
+                rows = cur.fetchall()
         if not rows:
             return None
         out: list[dict[str, Any]] = []

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { FinancialClient } from "../src/index.js";
 import {
   classifyEventCode,
   clearCalendarCacheForTests,
@@ -69,5 +70,25 @@ describe("calendar-repository", () => {
     expect(normalized[2]!.isSimulated).toBe(true);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("FinancialClient menggunakan calendarDbLoader terlebih dahulu sebelum CSV fallback", async () => {
+    const dbClient = new FinancialClient({
+      calendarDbLoader: async () => [
+        {
+          eventCode: "NFP",
+          eventName: "Non-Farm Payrolls",
+          dateUtc: 1_796_000_000,
+          actual: 210,
+          forecast: 185,
+          previous: 180,
+          impact: "HIGH",
+          historicalStdDev: 30,
+        },
+      ],
+    });
+    const rows = await dbClient.fetchEconomicCalendar();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.eventCode).toBe("NFP");
   });
 });

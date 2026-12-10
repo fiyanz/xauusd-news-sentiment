@@ -245,8 +245,8 @@ def _build_db_candle_macro_context_row() -> pd.Series | None:
 
         if not is_db_configured():
             return None
-        df_price = load_price_candles_df("1h")
-        if df_price.empty:
+        df_price = load_price_candles_df("1h", limit=60)
+        if df_price is None or df_price.empty:
             return None
         df_price = df_price.tail(48).reset_index(drop=True)
         closes = pd.to_numeric(df_price["close"], errors="coerce").dropna()
@@ -268,8 +268,8 @@ def _build_db_candle_macro_context_row() -> pd.Series | None:
             "z_score": 0.0,
         }
         try:
-            df_macro = load_macro_daily_df()
-            if not df_macro.empty:
+            df_macro = load_macro_daily_df(limit_days=5)
+            if df_macro is not None and not df_macro.empty:
                 m_last = df_macro.iloc[-1]
                 for col in (
                     "macro_us10y_lag1d",
@@ -643,3 +643,47 @@ def refresh_prediction_from_rss(
 
 if __name__ == "__main__":
     generate_live_prediction()
+
+
+DEFAULT_BUCKETED_FEATURES_PARQUET = "data/processed/bucketed_features.parquet"
+
+
+def compute_live_prediction_from_db(
+    *,
+    news_limit: int = 12,
+    features_parquet: str | None = None,
+) -> dict | None:
+    """Bangun prediksi live dari berita + candle DB memakai champion_fair_model (mode stateless)."""
+    try:
+        from src.db import is_db_configured, load_news_articles_records
+
+        if not is_db_configured():
+            return None
+        raw_articles = load_news_articles_records(limit=news_limit)
+        if not raw_articles:
+            return None
+
+        articles = [
+            {
+                "title": str(a.get("title") or ""),
+                "summary": str(a.get("summary") or ""),
+                "sentiment_score": a.get("overall_sentiment_score", a.get("sentiment_score")),
+            }
+            for a in raw_articles
+        ]
+        result = predict_news_with_existing_model(
+            articles,
+            features_parquet=features_parquet or DEFAULT_BUCKETED_FEATURES_PARQUET,
+            write_latest=False,
+        )
+        if result.get("status") not in ("ok", "success"):
+            return None
+        _persist_eval_safe(
+            "latest_prediction",
+            result,
+            model_engine=str(result.get("model_champion") or "champion_fair_model"),
+        )
+        return result
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Predict] Peringatan compute_live_prediction_from_db: {type(exc).__name__}: {exc}")
+        return None

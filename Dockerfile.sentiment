@@ -59,15 +59,20 @@ COPY --chown=appuser:appuser services/sentiment-analysis/pyproject.toml \
 # reports/ juga harus ada & writable: pipeline menulis laporan evaluasi
 # (reports/phase_model_results.json dll) relatif terhadap cwd; tanpa ini
 # step retrain gagal PermissionError dan training dilewati.
-RUN mkdir -p data/processed reports models/.mlflow_cache \
- && chown -R appuser:appuser data reports models/.mlflow_cache
+RUN mkdir -p data/processed reports models/.mlflow_cache /app/.cache/huggingface \
+ && chown -R appuser:appuser data reports models/.mlflow_cache /app/.cache
 
 ENV PATH="/app/services/sentiment-analysis/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    MLFLOW_DISABLE_AGENT_HINT=1
+    MLFLOW_DISABLE_AGENT_HINT=1 \
+    HF_HOME=/app/.cache/huggingface
 
 USER appuser
+
+# Pre-cache all-MiniLM-L6-v2 ke layer image agar POST /predict/news instan
+# (< 1 detik) di server stateless tanpa download ulang saat request pertama.
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
 
 EXPOSE 8000
 
