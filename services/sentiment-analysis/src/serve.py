@@ -76,6 +76,60 @@ def _verify_pipeline_token(request: Request, *, require_configured: bool) -> JSO
     return None
 
 
+def _is_truthy(val: str | None) -> bool:
+    return (val or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _is_db_first_enabled() -> bool:
+    return _is_truthy(os.environ.get("STATELESS_DB_FIRST", "false"))
+
+
+def _read_eval_db_or_file(
+    eval_type: str,
+    path: Path,
+    missing_reason: str,
+    error_prefix: str,
+) -> JSONResponse:
+    def _try_db() -> JSONResponse | None:
+        try:
+            from src.db import load_latest_model_evaluation
+
+            db_payload = load_latest_model_evaluation(eval_type)
+            if isinstance(db_payload, dict) and db_payload:
+                return JSONResponse(db_payload)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Serve] Peringatan baca DB ({eval_type}): {type(exc).__name__}: {exc}")
+        return None
+
+    def _try_file() -> JSONResponse | None:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            return JSONResponse(payload)
+        except FileNotFoundError:
+            return None
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[Serve] {error_prefix}: {type(exc).__name__}: {exc}")
+            return JSONResponse({"status": "unavailable", "reason": error_prefix}, status_code=503)
+
+    if _is_db_first_enabled():
+        res = _try_db()
+        if res is not None:
+            return res
+        file_res = _try_file()
+        if file_res is not None:
+            return file_res
+    else:
+        file_res = _try_file()
+        if file_res is not None:
+            return file_res
+        res = _try_db()
+        if res is not None:
+            return res
+
+    return JSONResponse({"status": "unavailable", "reason": missing_reason}, status_code=503)
+
+
 def _read_json_or_503(path: Path, missing_reason: str, error_prefix: str) -> JSONResponse:
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -130,6 +184,13 @@ def _sync_mlflow_on_startup_if_enabled() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    if os.environ.get("DB_AUTO_BOOTSTRAP", "true").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            from src.pipeline.db_bootstrap import bootstrap_data_from_db
+
+            bootstrap_data_from_db()
+        except Exception as exc:  # noqa: BLE001 - non-fatal agar service tetap hidup
+            print(f"[DBBootstrap] Peringatan saat startup: {type(exc).__name__}: {exc}")
     _sync_mlflow_on_startup_if_enabled()
     watcher = _start_news_watcher_if_enabled()
     try:
@@ -224,6 +285,14 @@ def reload_models_from_mlflow(request: Request):
 @app.post("/sync", status_code=202)
 def trigger_sync():
     """Mulai sync penuh di background thread; 409 kalau sedang berjalan."""
+    if not _is_truthy(os.environ.get("ENABLE_HEAVY_PIPELINE_SYNC", "true")):
+        return JSONResponse(
+            {
+                "status": "disabled",
+                "reason": "Heavy pipeline sync dinonaktifkan di server stateless (dijalankan eksternal ke Cloud DB).",
+            },
+            status_code=503,
+        )
     if not _sync_lock.acquire(blocking=False):
         return JSONResponse({"status": "already_running"}, status_code=409)
 
@@ -256,37 +325,47 @@ def sync_status() -> dict:
 
 @app.get("/prediction")
 def prediction():
-    """Kembalikan isi latest_prediction.json apa adanya, atau 503."""
-    return _read_json_or_503(
+    """Kembalikan prediksi terbaru dari PostgreSQL atau fallback latest_prediction.json."""
+    return _read_eval_db_or_file(
+        "latest_prediction",
         _PREDICTION_PATH,
-        "latest_prediction.json belum ada; jalankan POST /sync terlebih dahulu.",
+        "latest_prediction belum tersedia di database maupun disk.",
         "gagal membaca prediksi",
     )
 
 
 @app.get("/significance")
 def significance():
-    """Kembalikan isi reports/significance.json apa adanya, atau 503."""
-    return _read_json_or_503(
+    """Kembalikan signifikansi model dari PostgreSQL atau fallback reports/significance.json."""
+    return _read_eval_db_or_file(
+        "significance",
         _SIGNIFICANCE_PATH,
-        "reports/significance.json belum ada; jalankan POST /sync terlebih dahulu.",
+        "reports/significance.json belum tersedia di database maupun disk.",
         "gagal membaca laporan signifikansi",
     )
 
 
 def _load_event_forecasts_with_db_fallback() -> tuple[dict | None, str | None]:
+    def _from_db() -> dict | None:
+        try:
+            from src.db import load_latest_event_forecasts_payload
+
+            return load_latest_event_forecasts_payload()
+        except Exception:  # noqa: BLE001
+            return None
+
+    if _is_db_first_enabled():
+        db_payload = _from_db()
+        if db_payload:
+            return db_payload, None
+
     try:
         with open(_EVENT_FORECASTS_PATH, "r", encoding="utf-8") as f:
             return json.load(f), None
     except (FileNotFoundError, OSError, json.JSONDecodeError) as exc:
-        try:
-            from src.db import load_latest_event_forecasts_payload
-
-            db_payload = load_latest_event_forecasts_payload()
-            if db_payload:
-                return db_payload, None
-        except Exception:  # noqa: BLE001
-            pass
+        db_payload = _from_db()
+        if db_payload:
+            return db_payload, None
         if isinstance(exc, FileNotFoundError):
             return None, "upcoming_event_forecasts.json belum ada; jalankan event forecaster terlebih dahulu."
         print(f"[Serve] gagal membaca proyeksi event: {type(exc).__name__}: {exc}")
@@ -348,10 +427,11 @@ def event_forecast_by_code(event_code: str):
 
 @app.get("/events/evaluation")
 def event_evaluation():
-    """Kembalikan laporan evaluasi OOS Walk-Forward CV per event makro."""
-    return _read_json_or_503(
+    """Kembalikan laporan evaluasi OOS Walk-Forward CV dari PostgreSQL atau fallback disk."""
+    return _read_eval_db_or_file(
+        "event_walk_forward",
         _EVENT_EVAL_PATH,
-        "reports/event_forecast_eval.json belum ada; jalankan event forecaster terlebih dahulu.",
+        "reports/event_forecast_eval.json belum ada di database maupun disk.",
         "gagal membaca evaluasi event forecaster",
     )
 
@@ -484,6 +564,14 @@ def predict_news(req: PredictNewsRequest):
 @app.post("/calendar/refresh")
 def refresh_calendar(request: Request, force_refresh: bool = True):
     """Refresh ringan kalender ekonomi BLS/FRED tanpa menunggu full pipeline sync."""
+    if not _is_truthy(os.environ.get("ENABLE_HEAVY_PIPELINE_SYNC", "true")):
+        return JSONResponse(
+            {
+                "status": "disabled",
+                "reason": "Calendar disk refresh dinonaktifkan di server stateless (kalender disync eksternal ke Cloud DB).",
+            },
+            status_code=503,
+        )
     auth_err = _verify_pipeline_token(request, require_configured=False)
     if auth_err is not None:
         return auth_err

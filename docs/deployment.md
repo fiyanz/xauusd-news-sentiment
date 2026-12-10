@@ -1,14 +1,20 @@
 # Deployment Runbook — XAUUSD News Sentiment
 
-Panduan deploy produksi ke VPS dengan Docker Compose + MLflow Model Registry + image GHCR.
-Semua perintah di server memakai **`-f compose.yaml`** supaya
-`compose.override.yaml` (dev-only: bind mount source, tsx watch, port debug)
-**tidak ikut terpakai**.
+Panduan deploy produksi ke VPS secara **pull-only langsung dari Docker Registry (GHCR) tanpa perlu `git clone` di server**.
+Semua file yang sebelumnya dibind-mount (`nginx.conf`, `.agents/agent-skills`, model ML) sudah dibake ke image GHCR. Data historis diambil dari **Cloud PostgreSQL (`DATABASE_URL`)** — **server produksi tidak pernah mengunduh dataset Kaggle** (Kaggle hanya dipakai untuk testing di CI/CD).
+Semua perintah memakai **`-f compose.yaml`** supaya `compose.override.yaml` (dev-only) tidak ikut terpakai.
 
-> Cara tercepat & paling aman: gunakan `./scripts/prod-deploy.sh` (atau
-> `./scripts/prod-deploy.sh --build` bila build image langsung di VPS), karena
-> skrip tersebut otomatis mendaftarkan model ke MLflow (`@production`) lebih dulu
-> sebelum menjalankan `sentiment`, `api`, `worker`, `web`, dan `nginx`.
+> Server **tanpa `git clone`** cukup mengambil 2–3 file ini lalu `pull && up -d`:
+> ```bash
+> mkdir -p /opt/xauusd && cd /opt/xauusd
+> curl -fsSLO https://raw.githubusercontent.com/fiyanz/xauusd-news-sentiment/main/compose.yaml
+> curl -fsSLO https://raw.githubusercontent.com/fiyanz/xauusd-news-sentiment/main/compose.server-network.yaml
+> curl -fsSL https://raw.githubusercontent.com/fiyanz/xauusd-news-sentiment/main/.env.production.example -o .env
+> nano .env
+> docker compose -f compose.yaml -f compose.server-network.yaml pull
+> docker compose -f compose.yaml -f compose.server-network.yaml up -d
+> ```
+> Service one-shot `migrate` menerapkan skema ke Cloud `DATABASE_URL`, `bootstrap-data` mengisi volume `sentiment-data` dari Cloud PostgreSQL bila volume masih kosong (< 0.5 detik jika sudah ada), dan `mlflow-register` mendaftarkan model `@production` ke `mlflow`.
 
 ## 1. Arsitektur
 
@@ -35,7 +41,7 @@ api/worker/migrate/sentiment ──(TLS ?sslmode=require)──→ Cloud Postgre
 | `ghcr.io/fiyanz/xauusd-news-sentiment/migrate` (`migrate`) | `drizzle-kit migrate` one-shot | 1,33 GB |
 | `ghcr.io/fiyanz/xauusd-news-sentiment/sentiment` | python:3.12-slim + torch CPU + mlflow-skinny + ca-certificates + models/reports | ~3,5 GB |
 | `ghcr.io/fiyanz/xauusd-news-sentiment/mlflow` | python:3.12-slim + `mlflow==3.18.0` + ca-certificates | ~350 MB |
-| `nginx:1.27-alpine` | Reverse proxy gateway (SSE-aware) | ~50 MB |
+| `ghcr.io/fiyanz/xauusd-news-sentiment/nginx` | Gateway `nginx:1.27-alpine` + `nginx.conf` baked (SSE-aware) | ~50 MB |
 | `postgres:16.6-alpine` *(opsional `--profile local-db`)* | Tidak dijalankan di produksi default (memakai Cloud DB) | ~250 MB |
 
 ### Model Registry MLflow
@@ -86,7 +92,9 @@ Variabel penting di `.env`:
 | `WEB_ORIGIN` | **Ya** | Origin web publik (CORS API), mis. `https://domain-anda.com`. |
 | `APP_BIND_HOST` / `APP_HTTP_PORT` | Opsional | Default `127.0.0.1` / `8080` untuk gateway `nginx` (aman bila port `80` dipakai proxy server). |
 | `SERVER_PROXY_NETWORK` | Opsional | Nama external Docker network proxy server (mis. `cloudflare_net` / `proxy`). Jika diisi, `prod-deploy.sh` otomatis memakai `compose.server-network.yaml` (alias `xauusd-gateway:80`, zero host port). |
-| `MLFLOW_TRACKING_URI` | Opsional | Default `http://mlflow:5000` (backend SQLite volume `mlflow-data`, host port default `127.0.0.1:5050`). Override bila memakai MLflow server eksternal. |
+| `MLFLOW_TRACKING_URI` | Opsional | Default `http://mlflow:5000`. Override bila memakai MLflow server eksternal. |
+| `MLFLOW_BACKEND_STORE_URI` | Opsional | Default SQLite (`/mlflow/data/mlflow.db`). Untuk produksi bersih, arahkan ke Cloud PostgreSQL (mis. DB/schema `mlflow` + `?sslmode=require`). |
+| `MLFLOW_ARTIFACTS_DESTINATION` | Opsional | Default `/mlflow/artifacts`. Isi `s3://<bucket>/mlflow-artifacts` + `MLFLOW_S3_ENDPOINT_URL` & credential AWS/R2 untuk menyimpan biner model di Cloudflare R2 / S3. |
 | `MLFLOW_MODEL_ALIAS` | Opsional | Default `production` (`@production`). |
 | `MLFLOW_REQUIRED` | Opsional | `false` (fallback lokal) atau `true` (wajib dari MLflow). |
 | `MLFLOW_AUTO_REGISTER` / `MLFLOW_AUTO_PROMOTE` | Opsional | Auto-log run saat full retrain DL (`true`/`false`). |
@@ -95,35 +103,28 @@ Variabel penting di `.env`:
 | `DERIV_APP_ID` / `DERIV_API_TOKEN` | Opsional | Akun demo/trade Deriv untuk eksekusi & jurnal trade. |
 | `NEWSAPI_AI_KEY` / `NEWS_API_KEY` / `GNEWS_API_KEY` | Opsional | API key berita eksternal untuk pipeline Python. |
 
-## 5. Deployment Awal: Seed Data, Deploy Model ke MLflow, lalu Up Stack
+## 5. Deployment Pull-Only di Server (Tanpa `git clone`)
 
-Volume `sentiment-data` tidak dibake ke image (riwayat harga XAUUSD sejak 2010 + corpus berita). **Seed dulu volume tersebut sebelum deploy pertama** — jika belum punya `services/sentiment-analysis/data/` di VPS, unduh dulu dari dataset publik Kaggle tanpa API key:
+Seluruh config (`nginx.conf`, `.agents/agent-skills`) & seeder data sudah masuk image GHCR. Saat deploy pertama di server:
 
 ```bash
-cd /opt/xauusd-news-sentiment
+mkdir -p /opt/xauusd && cd /opt/xauusd
+curl -fsSLO https://raw.githubusercontent.com/fiyanz/xauusd-news-sentiment/main/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/fiyanz/xauusd-news-sentiment/main/compose.server-network.yaml
+curl -fsSL https://raw.githubusercontent.com/fiyanz/xauusd-news-sentiment/main/.env.production.example -o .env
+nano .env   # isi DATABASE_URL, PIPELINE_SYNC_TOKEN, WEB_ORIGIN, SERVER_PROXY_NETWORK="cloudflare_net"
 
-# 0) Jika folder services/sentiment-analysis/data belum ada, unduh dari Kaggle (tanpa API key):
-./scripts/fetch-kaggle-data.sh --version 4 --require-all
-
-# 1) Buat & seed volume sentiment-data (ownership uid 10001 = appuser)
-docker volume create xauusd-news-sentiment_sentiment-data
-docker run --rm \
-  -v xauusd-news-sentiment_sentiment-data:/dst \
-  -v "$PWD/services/sentiment-analysis/data":/src:ro \
-  alpine:3.20 sh -c 'cp -a /src/. /dst/ && chown -R 10001:10001 /dst'
-
-# 2) Jalankan deploy produksi (pull -> deploy model ke MLflow -> up -d -> healthcheck)
-./scripts/prod-deploy.sh
-# Atau bila ingin build Docker image langsung di server:
-# ./scripts/prod-deploy.sh --build
+docker compose -f compose.yaml -f compose.server-network.yaml pull
+docker compose -f compose.yaml -f compose.server-network.yaml up -d
 ```
 
-Urutan yang dijalankan `./scripts/prod-deploy.sh`:
-1. Validasi `.env` (`DATABASE_URL` Cloud & token terisi, tanpa `<GANTI_...>`) dan memastikan `sentiment-data` ada.
-2. Pull (atau build) image `mlflow`, `migrate`, `sentiment`, `app` (`api` & `worker`), `web`, `nginx`.
-3. Start `mlflow` sampai sehat (`mlflow-data` + `mlflow-artifacts`).
-4. Menjalankan `./scripts/deploy-models-mlflow.sh`: container one-shot `mlflow-register` mendaftarkan 3 model ke MLflow dan memasang alias **`@production`**.
-5. Menjalankan `docker compose -f compose.yaml up -d`: `migrate` (migrasi ke Cloud `DATABASE_URL`), `sentiment` (sync model `@production` dari MLflow), `api`, `worker`, `web`, `nginx`.
+Urutan startup otomatis pada `up -d` (Mode Server Stateless):
+1. **`mlflow`** start sampai sehat (`MLFLOW_BACKEND_STORE_URI` Cloud PG / SQLite + `MLFLOW_ARTIFACTS_DESTINATION` R2/S3 / volume), dan **`migrate`** menjalankan migrasi ke Cloud `DATABASE_URL`.
+2. **`mlflow-register`** (one-shot idempoten via tag SHA-256) memastikan model terdaftar di MLflow alias **`@production`**.
+3. **`sentiment`** menarik model `@production` dari `mlflow` lalu start dalam mode stateless DB-first (`STATELESS_DB_FIRST=true`, tanpa `bootstrap-data`, tanpa download Kaggle, dan tanpa `POST /sync` berat di server).
+4. **`api`** & **`worker`** (`WORKER_STATELESS_DB_ONLY=true`: hanya sync candle Deriv & event study langsung ke Cloud PG) start → **`web`** start → **`nginx`** (`xauusd-gateway:80` pada `cloudflare_net`) start.
+
+> Catatan: pipeline sync berita/makro/kalender/forecast periodik dijalankan di luar server lewat GitHub Actions workflow `.github/workflows/pipeline-sync.yml` (set `DATABASE_URL` di GitHub Secrets) dan langsung menyimpan hasilnya ke Cloud PostgreSQL.
 
 ## 6. Integrasi dengan Docker Compose Reverse Proxy Server
 
@@ -227,14 +228,14 @@ curl -N --max-time 10 http://127.0.0.1:8080/api/v1/market/xauusd/stream
 
 ## 9. Pembaruan Rilis & CI/CD
 
-Push ke branch `main` memicu GitHub Actions (`.github/workflows/deploy.yml`) untuk membangun 4 image (`web`, `app`, `sentiment`, `mlflow`) ke GHCR. Jika secrets SSH diisi (`SSH_HOST`, `SSH_USER`, `SSH_KEY`, `DEPLOY_PATH`), job `deploy` otomatis menjalankan `git pull --ff-only` lalu `./scripts/prod-deploy.sh --skip-seed-check`.
+Push ke branch `main` memicu GitHub Actions (`.github/workflows/deploy.yml`) untuk membangun 6 image (`web`, `app`, `migrate`, `sentiment`, `mlflow`, `nginx`) ke GHCR. Jika secrets SSH diisi (`SSH_HOST`, `SSH_USER`, `SSH_KEY`, `DEPLOY_PATH`), job `deploy` otomatis memperbarui `compose*.yaml`, menjalankan `pull`, lalu `up -d --remove-orphans` (tanpa butuh `git clone` di `DEPLOY_PATH`).
 
 Untuk update manual di server:
 
 ```bash
-cd /opt/xauusd-news-sentiment
-git pull --ff-only
-./scripts/prod-deploy.sh
+cd /opt/xauusd
+docker compose -f compose.yaml -f compose.server-network.yaml pull
+docker compose -f compose.yaml -f compose.server-network.yaml up -d --remove-orphans
 ```
 
 ## 10. Backup & Perlindungan Data

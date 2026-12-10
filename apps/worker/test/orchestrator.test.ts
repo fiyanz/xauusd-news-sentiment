@@ -176,4 +176,45 @@ describe("WorkerOrchestrator (Candidate #5)", () => {
     expect(ports.logs[0]!.status).toBe("PARTIAL");
     expect(ports.logs[0]!.errorLog).toContain("1 event code gagal");
   });
+
+  it("mode statelessDbOnly melewati syncSentimentPipeline, ingestNewsCorpus, dan refreshCalendarOnService", async () => {
+    const syncSentiment = vi.fn(async () => ({ status: "SUCCESS" as const }));
+    const ingestNews = vi.fn(async () => ({ inserted: 5 }));
+    const refreshCal = vi.fn(async () => true);
+
+    const ports = makeBasePorts({
+      statelessDbOnly: true,
+      syncSentimentPipeline: syncSentiment,
+      ingestNewsCorpus: ingestNews,
+      refreshCalendarOnService: refreshCal,
+      fetchEconomicCalendar: async () => [
+        {
+          eventCode: "CPI",
+          eventName: "Core CPI m/m",
+          dateUtc: 1_796_000_000 + 1800,
+          actual: null,
+          forecast: 0.2,
+          previous: 0.2,
+          impact: "HIGH",
+          historicalStdDev: 0.1,
+        },
+      ],
+    });
+    const orch = createWorkerOrchestrator(ports);
+
+    await orch.runFullCycle();
+    await orch.runTailCycle();
+
+    expect(syncSentiment).not.toHaveBeenCalled();
+    expect(ingestNews).not.toHaveBeenCalled();
+    expect(refreshCal).not.toHaveBeenCalled();
+    expect(ports.logs.map((l) => l.jobType)).toEqual([
+      "CANDLE_GAP_HEAL",
+      "CALENDAR_SYNC",
+      "EVENT_STUDY",
+      "COT_SYNC",
+    ]);
+    expect(ports.briefings).toHaveLength(1);
+    expect(ports.briefings[0]!.triggerSource).toBe("pre_event");
+  });
 });

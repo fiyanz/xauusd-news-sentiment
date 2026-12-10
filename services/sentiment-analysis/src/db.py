@@ -907,6 +907,34 @@ def record_model_evaluation(
     return _run_with_retry(_op)
 
 
+def load_latest_model_evaluation(eval_type: str) -> dict[str, Any] | None:
+    """Ambil payload_json terbaru dari `model_evaluations` berdasarkan eval_type."""
+    if not is_db_configured():
+        return None
+    clean_type = str(eval_type or "").strip()
+    if not clean_type:
+        return None
+
+    def _op(conn: "psycopg.Connection[Any]") -> dict[str, Any] | None:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT payload_json
+                FROM model_evaluations
+                WHERE eval_type = %s
+                ORDER BY generated_at DESC
+                LIMIT 1
+                """,
+                (clean_type,),
+            )
+            row = cur.fetchone()
+            if not row or not row[0]:
+                return None
+            return dict(row[0]) if isinstance(row[0], dict) else row[0]
+
+    return _run_with_retry(_op)
+
+
 def _extract_forecast_model_name(fc: dict[str, Any]) -> str | None:
     """Ambil nama model dari level atas atau fallback ke `oos_evaluation.selected_model`."""
     top = _clean_str(fc.get("model_name"))
@@ -1258,5 +1286,142 @@ def load_archive_rows_from_db(
                 params,
             )
             return [r[0] for r in cur.fetchall()]
+
+    return _run_with_retry(_op)
+
+
+def _format_utc_str(val: Any) -> str:
+    if hasattr(val, "astimezone"):
+        return val.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00:00")
+    return str(val or "")
+
+
+def load_price_candles_df(timeframe: str = "1h") -> pd.DataFrame | None:
+    """Ambil OHLCV `price_candles` tersortir kronologis dari PostgreSQL untuk bootstrap CSV."""
+    if not is_db_configured():
+        return None
+    tf = str(timeframe or "1h").strip()
+
+    def _op(conn: "psycopg.Connection[Any]") -> pd.DataFrame | None:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT timestamp_utc, open, high, low, close, volume, source
+                FROM price_candles
+                WHERE symbol = 'XAUUSD' AND timeframe = %s
+                ORDER BY timestamp_utc ASC
+                """,
+                (tf,),
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return None
+        records = []
+        for r in rows:
+            ts_str = datetime.fromtimestamp(int(r[0]), tz=timezone.utc).strftime(
+                "%Y-%m-%d %H:%M:%S+00:00"
+            )
+            rec: dict[str, Any] = {
+                "time": ts_str,
+                "open": float(r[1]),
+                "high": float(r[2]),
+                "low": float(r[3]),
+                "close": float(r[4]),
+                "volume": float(r[5] or 0.0),
+            }
+            if tf == "1h":
+                rec["spread"] = 0.5
+            else:
+                rec["is_real"] = 1 if str(r[6] or "") in ("deriv-cfd", "csv-historical") else 0
+            records.append(rec)
+        return pd.DataFrame(records)
+
+    return _run_with_retry(_op)
+
+
+def load_macro_monthly_df() -> pd.DataFrame | None:
+    """Ambil indikator makro bulanan PIT dari `macro_monthly_indicators`."""
+    if not is_db_configured():
+        return None
+
+    def _op(conn: "psycopg.Connection[Any]") -> pd.DataFrame | None:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT series_id, obs_month, available_utc, value,
+                       mom_pct, yoy_pct, delta_1m, delta_3m, source
+                FROM macro_monthly_indicators
+                ORDER BY available_utc ASC, series_id ASC
+                """
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return None
+        records = [
+            {
+                "series_id": r[0],
+                "obs_month": r[1],
+                "available_utc": _format_utc_str(r[2]),
+                "value": r[3],
+                "mom_pct": r[4],
+                "yoy_pct": r[5],
+                "delta_1m": r[6],
+                "delta_3m": r[7],
+                "source": r[8],
+            }
+            for r in rows
+        ]
+        return pd.DataFrame(records)
+
+    return _run_with_retry(_op)
+
+
+def load_news_articles_records() -> list[dict[str, Any]] | None:
+    """Ambil seluruh artikel berita tersortir kronologis dari `news_articles`."""
+    if not is_db_configured():
+        return None
+
+    def _op(conn: "psycopg.Connection[Any]") -> list[dict[str, Any]] | None:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, url, title, summary, publisher, source_feed,
+                       time_published_utc, sentiment_score, sentiment_label,
+                       sentiment_lm, topics
+                FROM news_articles
+                ORDER BY time_published_utc ASC
+                """
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return None
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            topics_val: list[Any] = []
+            if isinstance(r[10], str) and r[10].strip():
+                try:
+                    parsed = json.loads(r[10])
+                    if isinstance(parsed, list):
+                        topics_val = parsed
+                except json.JSONDecodeError:
+                    topics_val = []
+            out.append(
+                {
+                    "id": r[0],
+                    "url": r[1],
+                    "title": r[2],
+                    "summary": r[3] or "",
+                    "publisher": r[4] or "",
+                    "source_feed": r[5] or "",
+                    "source_url": r[1],
+                    "time_published_utc": _format_utc_str(r[6]),
+                    "overall_sentiment_score": r[7] if r[7] is not None else 0.0,
+                    "overall_sentiment_label": r[8] or "Neutral",
+                    "sentiment_method": "vader",
+                    "sentiment_lm": r[9],
+                    "topics": topics_val,
+                }
+            )
+        return out
 
     return _run_with_retry(_op)

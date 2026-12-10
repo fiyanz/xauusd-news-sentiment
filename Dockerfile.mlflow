@@ -2,8 +2,9 @@
 # =============================================================================
 # Dockerfile.mlflow — MLflow Tracking & Model Registry Server (port 5000).
 # Versi mlflow di-pin sama persis dengan mlflow-skinny di services/sentiment-analysis.
-# Default memakai backend store SQLite di volume mlflow-data (tanpa Postgres lokal),
-# dan tetap menyertakan psycopg2 + ca-certificates bila diarahkan ke Postgres eksternal.
+# Default memakai backend store SQLite di volume mlflow-data, namun siap
+# diarahkan ke Cloud PostgreSQL (`MLFLOW_BACKEND_STORE_URI`) + Cloudflare R2 / S3
+# (`MLFLOW_ARTIFACTS_DESTINATION=s3://...`) lewat psycopg2 + boto3.
 # =============================================================================
 
 FROM python:3.12-slim AS runtime
@@ -19,7 +20,8 @@ RUN apt-get update \
 
 RUN pip install --no-cache-dir \
     "mlflow==3.18.0" \
-    "psycopg2-binary==2.9.10"
+    "psycopg2-binary==2.9.10" \
+    "boto3>=1.35.0,<2.0.0"
 
 RUN useradd --create-home --uid 10002 mlflowuser \
  && mkdir -p /mlflow/data /mlflow/artifacts \

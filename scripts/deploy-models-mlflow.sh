@@ -44,13 +44,13 @@ fi
 
 echo "[MLflow Deploy] Mendaftarkan & mempromosikan model ke alias @production..."
 if [ -n "$FORCE_FLAG" ]; then
-  docker compose -f compose.yaml --profile mlflow-deploy run --rm --no-deps mlflow-register \
+  docker compose -f compose.yaml run --rm --no-deps mlflow-register \
     python -m src.models.mlflow_registry register --promote --force
 else
-  docker compose -f compose.yaml --profile mlflow-deploy run --rm --no-deps mlflow-register \
+  docker compose -f compose.yaml run --rm --no-deps mlflow-register \
     python -m src.models.mlflow_registry register --promote
 fi
 
 echo "[MLflow Deploy] Verifikasi status alias di MLflow Registry:"
-docker compose -f compose.yaml --profile mlflow-deploy run --rm --no-deps mlflow-register \
+docker compose -f compose.yaml run --rm --no-deps mlflow-register \
   python -m src.models.mlflow_registry status

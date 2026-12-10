@@ -238,6 +238,7 @@ const orchestrator = createWorkerOrchestrator({
   persistEventStudy,
   logCollectionRun,
   writeHeartbeat,
+  statelessDbOnly: process.env.WORKER_STATELESS_DB_ONLY === "true",
 });
 
 let isJobRunning = false;

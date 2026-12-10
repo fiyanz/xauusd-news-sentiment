@@ -1,6 +1,6 @@
 # =============================================================================
-# deploy.yml — build 4 image (web, app, sentiment, mlflow) ke GHCR saat push main
-# + deploy otomatis ke VPS (register model ke MLflow -> up -d) bila secrets SSH diisi.
+# deploy.yml — build 6 image (web, app, migrate, sentiment, mlflow, nginx) ke GHCR
+# saat push main + deploy otomatis ke VPS (mendukung server pull-only TANPA git clone).
 # =============================================================================
 name: Deploy
 
@@ -53,6 +53,9 @@ jobs:
             target: runtime
           - image: mlflow
             dockerfile: Dockerfile.mlflow
+            target: runtime
+          - image: nginx
+            dockerfile: Dockerfile.nginx
             target: runtime
     steps:
       - name: Checkout
@@ -112,8 +115,19 @@ jobs:
           script: |
             set -e
             cd "${{ secrets.DEPLOY_PATH }}"
-            git pull --ff-only
-            ./scripts/prod-deploy.sh --skip-seed-check
+            if [ -d .git ]; then
+              git pull --ff-only
+            else
+              curl -fsSLO https://raw.githubusercontent.com/${{ github.repository }}/main/compose.yaml
+              curl -fsSLO https://raw.githubusercontent.com/${{ github.repository }}/main/compose.server-network.yaml
+            fi
+            ARGS="-f compose.yaml"
+            if grep -Eq '^[[:space:]]*SERVER_PROXY_NETWORK="?[^"#]+' .env 2>/dev/null; then
+              ARGS="$ARGS -f compose.server-network.yaml"
+            fi
+            docker compose $ARGS pull
+            docker compose $ARGS up -d --remove-orphans
+            docker compose $ARGS ps
 
       - name: Lewati deploy (secrets SSH kosong)
         if: env.SSH_HOST == '' || env.SSH_USER == '' || env.SSH_KEY == '' || env.DEPLOY_PATH == ''

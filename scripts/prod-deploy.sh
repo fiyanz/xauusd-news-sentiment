@@ -62,13 +62,7 @@ if [ -z "$DATABASE_URL_VAL" ]; then
 fi
 
 if [ "$SKIP_SEED_CHECK" = false ]; then
-  if ! docker volume inspect xauusd-news-sentiment_sentiment-data >/dev/null 2>&1; then
-    echo "[Error] Volume 'xauusd-news-sentiment_sentiment-data' belum ada." >&2
-    echo "Seed data historis dulu sebelum deploy pertama (lihat docs/deployment.md §5):" >&2
-    echo "  docker volume create xauusd-news-sentiment_sentiment-data" >&2
-    echo "  docker run --rm -v xauusd-news-sentiment_sentiment-data:/dst -v \"\$PWD/services/sentiment-analysis/data\":/src:ro alpine:3.20 sh -c 'cp -a /src/. /dst/ && chown -R 10001:10001 /dst'" >&2
-    exit 1
-  fi
+  echo "[Deploy] Mode stateless aktif: app membaca data langsung dari Cloud DATABASE_URL (nol volume data lokal)."
 fi
 
 SERVER_PROXY_NETWORK="$(read_env_var SERVER_PROXY_NETWORK)"

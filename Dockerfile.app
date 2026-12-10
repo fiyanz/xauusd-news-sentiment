@@ -137,6 +137,7 @@ COPY --from=build --chown=node:node /app/packages/database/src packages/database
 COPY --from=build --chown=node:node /app/packages/database/dist/ packages/database/src/
 COPY --from=build --chown=node:node /app/packages/financial-clients/src packages/financial-clients/src
 COPY --from=build --chown=node:node /app/packages/financial-clients/dist/ packages/financial-clients/src/
+COPY --chown=node:node .agents/agent-skills .agents/agent-skills
 USER node
 EXPOSE 4000
 # Healthcheck default = api; service worker meng-override lewat compose

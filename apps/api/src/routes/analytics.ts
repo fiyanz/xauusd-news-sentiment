@@ -7,6 +7,7 @@ import type { FastifyPluginAsync } from "fastify";
 import {
   queryEventForecastHistoryFromDb,
   queryLatestEventForecastsFromDb,
+  queryLatestModelEvaluationFromDb,
 } from "@repo/database";
 import {
   createHttpSentimentPeer,
@@ -80,6 +81,20 @@ const analyticsRoutes: FastifyPluginAsync<{
       };
     }
 
+    try {
+      const dbPred = await queryLatestModelEvaluationFromDb("latest_prediction");
+      if (dbPred) {
+        return {
+          ...dbPred,
+          status: "ok",
+          source: "postgres",
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+    } catch {
+      // Lanjut kembalikan status unavailable jika DB juga gagal.
+    }
+
     return {
       status: "unavailable",
       reason:
@@ -106,6 +121,20 @@ const analyticsRoutes: FastifyPluginAsync<{
         significance,
         disclaimer: COMPLIANCE_DISCLAIMER_FR10,
       };
+    }
+
+    try {
+      const dbSig = await queryLatestModelEvaluationFromDb("significance");
+      if (dbSig) {
+        return {
+          status: "ok",
+          significance: dbSig,
+          source: "postgres",
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+    } catch {
+      // Lanjut ke unavailable jika DB juga gagal.
     }
 
     return {
@@ -191,6 +220,29 @@ const analyticsRoutes: FastifyPluginAsync<{
           disclaimer: COMPLIANCE_DISCLAIMER_FR10,
         };
       }
+
+      try {
+        const dbPayload = await queryLatestEventForecastsFromDb();
+        if (dbPayload) {
+          let code = request.params.eventCode.trim().toLowerCase();
+          if (code === "core_pce") code = "pce";
+          const matched = dbPayload.forecasts.find(
+            (fc) => String(fc.event_code ?? "").toLowerCase() === code
+          );
+          if (matched) {
+            return {
+              status: "ok",
+              generated_at_utc: dbPayload.generated_at_utc,
+              forecast: matched,
+              source: "postgres",
+              disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+            };
+          }
+        }
+      } catch {
+        // Lanjut kembalikan status peer jika fallback DB gagal.
+      }
+
       return reply.status(res.status).send({
         ...(res.payload ?? { reason: res.reason }),
         status: "unavailable",
@@ -207,6 +259,20 @@ const analyticsRoutes: FastifyPluginAsync<{
         status: "ok",
         disclaimer: COMPLIANCE_DISCLAIMER_FR10,
       };
+    }
+
+    try {
+      const dbEval = await queryLatestModelEvaluationFromDb("event_walk_forward");
+      if (dbEval) {
+        return {
+          ...dbEval,
+          status: "ok",
+          source: "postgres",
+          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
+        };
+      }
+    } catch {
+      // Lanjut ke unavailable jika DB juga gagal.
     }
 
     return {

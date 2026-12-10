@@ -113,6 +113,14 @@ def _execute_full_sync(
     provenance_path = f"{processed_dir}/provenance.json"
     Path(processed_dir).mkdir(parents=True, exist_ok=True)
 
+    # Pastikan file dasar (H1, calendar, macro, corpus) terisi dari Cloud DB bila volume kosong.
+    try:
+        from src.pipeline.db_bootstrap import bootstrap_data_from_db
+
+        bootstrap_data_from_db()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[DBBootstrap] Peringatan sebelum sync: {type(exc).__name__}: {exc}")
+
     provenance_entries: list[dict] = []
 
     # 1. H1 Price Data Refresh
@@ -388,6 +396,33 @@ def _execute_full_sync(
         event_forecasts = {"status": "unavailable", "reason": str(exc)}
 
     state_out["event_forecasts"] = event_forecasts
+
+    # 9c. Persist stateless UI/runtime snapshots (significance, latest_prediction, market_context_latest)
+    try:
+        import json as _json
+        from src.db import record_model_evaluation
+        from src.models.predict import persist_market_context_snapshot
+
+        sig_file = Path("reports/significance.json")
+        if sig_file.is_file():
+            sig_data = _json.loads(sig_file.read_text(encoding="utf-8"))
+            record_model_evaluation(
+                "significance",
+                sig_data,
+                model_engine=str(sig_data.get("champion_model") or "champion_fair_model"),
+            )
+        pred_file = Path(f"{processed_dir}/latest_prediction.json")
+        if pred_file.is_file():
+            pred_data = _json.loads(pred_file.read_text(encoding="utf-8"))
+            record_model_evaluation(
+                "latest_prediction",
+                pred_data,
+                model_engine=str(pred_data.get("model_champion") or "champion_fair_model"),
+            )
+        persist_market_context_snapshot(f"{processed_dir}/bucketed_features.parquet")
+    except Exception as exc:  # noqa: BLE001 - non-fatal
+        print(f"[DB] Peringatan saat sync snapshot model_evaluations: {type(exc).__name__}: {exc}")
+
     print("\n" + "=" * 60)
     if prediction:
         print(f"[PipelineSync] Pipeline Sync Finished! Status: {prediction.get('status', 'ok')}")

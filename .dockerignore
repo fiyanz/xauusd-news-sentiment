@@ -17,15 +17,23 @@ research
 services/sentiment-analysis/research
 services/sentiment-analysis/models/.mlflow_cache
 mlruns
-# models/embeddings (119MB) SENGAJA dibake ke image sentiment: berisi
-# bucket_reducer.joblib + cache embedding yang dibutuhkan pipeline saat runtime.
+# Hanya ~1.5MB bobot model & reducer produksi yang dibake ke image sentiment
+# (dl_macro_forecaster.pt, dl_xau_response.pt, champion_fair_model.joblib,
+# bucket_reducer.joblib, tfidf_vectorizer.joblib). Cache embedding offline &
+# model legacy (~119MB) di-exclude agar image ramping.
+services/sentiment-analysis/models/embeddings/bucket_*.npy
+services/sentiment-analysis/models/embeddings/bucket_embeddings.npy.meta.json
+services/sentiment-analysis/models/champion_model.joblib
+services/sentiment-analysis/models/event_forecaster_bundle.joblib
 **/*.parquet
 !services/sentiment-analysis/models/**/*.parquet
 
-# VCS, dokumen, tooling lokal
+# VCS, dokumen, tooling lokal (.agents/agent-skills ikut dibake ke Dockerfile.app)
 .git
 docs
-.agents
+.agents/*
+!.agents/agent-skills
+!.agents/agent-skills/**
 .claude
 .hermes
 

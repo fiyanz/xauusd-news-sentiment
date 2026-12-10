@@ -155,6 +155,21 @@ def generate_live_prediction(
     with open(output_json_path, "w") as f:
         json.dump(payload, f, indent=2)
 
+    _persist_eval_safe(
+        "latest_prediction",
+        payload,
+        model_engine=str(champion_name),
+    )
+    _persist_eval_safe(
+        "market_context_latest",
+        {
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "source": "bucketed_features_parquet",
+            "row": _serialize_context_row(latest_row),
+        },
+        model_engine=str(champion_name),
+    )
+
     print(f"[Predict] Live inference completed successfully!")
     print(
         f"          Signal: {payload['signal']} ({pred_return_4h*100:+.2f}%) | "
@@ -164,13 +179,162 @@ def generate_live_prediction(
     return payload
 
 
+def _serialize_context_row(row: pd.Series) -> dict:
+    """Konversi 1 baris `pd.Series` konteks pasar ke JSON-safe dict untuk disimpan di PostgreSQL."""
+    out: dict = {}
+    for col, val in row.items():
+        key = str(col)
+        if val is None:
+            continue
+        if isinstance(val, (pd.Timestamp, datetime)):
+            out[key] = val.isoformat()
+            continue
+        try:
+            if pd.isna(val):
+                continue
+        except (TypeError, ValueError):
+            pass
+        if isinstance(val, (np.bool_, bool)):
+            out[key] = bool(val)
+        elif isinstance(val, (np.integer, int)):
+            out[key] = int(val)
+        elif isinstance(val, (np.floating, float)):
+            fval = float(val)
+            if np.isfinite(fval):
+                out[key] = fval
+        elif isinstance(val, str):
+            out[key] = val
+    return out
+
+
+def _persist_eval_safe(eval_type: str, payload: dict, *, model_engine: str) -> str | None:
+    try:
+        from src.db import record_model_evaluation
+
+        return record_model_evaluation(eval_type, payload, model_engine=model_engine)
+    except Exception as exc:  # noqa: BLE001 - non-fatal agar unit test offline tetap berjalan
+        print(f"[DB] Peringatan: gagal simpan model_evaluations ({eval_type}): {exc}")
+        return None
+
+
+def persist_market_context_snapshot(
+    features_parquet: str = "data/processed/bucketed_features.parquet",
+) -> str | None:
+    """Simpan snapshot 1-baris konteks pasar terbaru ke PostgreSQL agar server stateless bisa /predict/news."""
+    if not os.path.exists(features_parquet):
+        return None
+    df = pd.read_parquet(features_parquet)
+    if df.empty:
+        return None
+    latest_row = df.sort_values("time_bucket").iloc[-1]
+    return _persist_eval_safe(
+        "market_context_latest",
+        {
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "source": "bucketed_features_parquet",
+            "row": _serialize_context_row(latest_row),
+        },
+        model_engine="feature_context",
+    )
+
+
+def _build_db_candle_macro_context_row() -> pd.Series | None:
+    """Fallback ringan membangun 1-baris konteks pasar langsung dari `price_candles` + `macro_daily_observations`."""
+    try:
+        from src.db import is_db_configured, load_macro_daily_df, load_price_candles_df
+
+        if not is_db_configured():
+            return None
+        df_price = load_price_candles_df("1h")
+        if df_price.empty:
+            return None
+        df_price = df_price.tail(48).reset_index(drop=True)
+        closes = pd.to_numeric(df_price["close"], errors="coerce").dropna()
+        if closes.empty:
+            return None
+        p0 = float(closes.iloc[-1])
+        vol_pre = 0.004
+        if len(closes) >= 3:
+            rets = np.log(closes / closes.shift(1)).dropna()
+            if len(rets) >= 2:
+                est = float(rets.tail(24).std())
+                if np.isfinite(est) and est > 1e-6:
+                    vol_pre = est
+
+        ctx: dict = {
+            "time_bucket": str(df_price["time"].iloc[-1]),
+            "p0": p0,
+            "vol_pre": vol_pre,
+            "z_score": 0.0,
+        }
+        try:
+            df_macro = load_macro_daily_df()
+            if not df_macro.empty:
+                m_last = df_macro.iloc[-1]
+                for col in (
+                    "macro_us10y_lag1d",
+                    "macro_dxy_lag1d",
+                    "macro_oil_lag1d",
+                    "macro_us2y_lag1d",
+                    "macro_zq_lag1d",
+                    "fedfunds_implied_rate",
+                    "yield_curve_2s10s",
+                ):
+                    if col in m_last and pd.notna(m_last[col]):
+                        val = float(m_last[col])
+                        if np.isfinite(val):
+                            ctx[col] = val
+        except Exception:  # noqa: BLE001
+            pass
+        return pd.Series(ctx)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _resolve_latest_context_row(features_parquet: str) -> tuple[pd.Series | None, str | None]:
+    if os.path.exists(features_parquet):
+        df = pd.read_parquet(features_parquet)
+        if df.empty:
+            return None, "bucketed_features.parquet kosong."
+        return df.sort_values("time_bucket").iloc[-1], None
+
+    try:
+        from src.db import load_latest_model_evaluation
+
+        snap = load_latest_model_evaluation("market_context_latest")
+        row_dict = snap.get("row") if isinstance(snap, dict) else None
+        if isinstance(row_dict, dict) and "p0" in row_dict and "vol_pre" in row_dict:
+            return pd.Series(row_dict), None
+    except Exception:  # noqa: BLE001
+        pass
+
+    db_row = _build_db_candle_macro_context_row()
+    if db_row is not None:
+        return db_row, None
+
+    return (
+        None,
+        f"Konteks fitur belum ada di {features_parquet} maupun di database; jalankan pipeline data terlebih dahulu.",
+    )
+
+
 def _load_significance_meta(significance_path: str) -> dict:
     try:
         with open(significance_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, dict) else {}
+            if isinstance(data, dict) and data:
+                return data
     except (OSError, json.JSONDecodeError):
-        return {}
+        pass
+    try:
+        from src.db import load_latest_model_evaluation
+
+        db_sig = load_latest_model_evaluation("significance")
+        if isinstance(db_sig, dict):
+            return db_sig
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
 
 
 def _neutralize_news_fields(row: pd.Series) -> pd.Series:
@@ -353,17 +517,11 @@ def predict_news_with_existing_model(
             "status": "unavailable",
             "reason": f"Model bundle belum ada di {model_bundle_path}; jalankan sync/training terlebih dahulu.",
         }
-    if not os.path.exists(features_parquet):
-        return {
-            "status": "unavailable",
-            "reason": f"Konteks fitur belum ada di {features_parquet}; jalankan pipeline data terlebih dahulu.",
-        }
 
-    df = pd.read_parquet(features_parquet)
-    if df.empty:
-        return {"status": "unavailable", "reason": "bucketed_features.parquet kosong."}
+    latest_row, row_err = _resolve_latest_context_row(features_parquet)
+    if latest_row is None:
+        return {"status": "unavailable", "reason": row_err or "Konteks fitur tidak tersedia."}
 
-    latest_row = df.sort_values("time_bucket").iloc[-1]
     base_p0 = float(latest_row["p0"]) if current_gold_price is None else float(current_gold_price)
     vol_pre = float(latest_row["vol_pre"])
     bundle = joblib.load(model_bundle_path)
@@ -421,6 +579,11 @@ def predict_news_with_existing_model(
         os.makedirs(os.path.dirname(output_json_path) or ".", exist_ok=True)
         with open(output_json_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2)
+        _persist_eval_safe(
+            "latest_prediction",
+            payload,
+            model_engine=str(champion_name),
+        )
 
     return payload
 

@@ -11,6 +11,7 @@ import torch
 from fastapi.testclient import TestClient
 
 from src.models.mlflow_registry import (
+    _sanitize_empty_s3_env,
     clear_registry_state_for_tests,
     get_registry_status,
     redact_uri,
@@ -248,3 +249,19 @@ def test_serve_health_and_models_endpoints(tmp_path: Path, monkeypatch: pytest.M
             assert get_registry_status()["enabled"] is True
     finally:
         clear_registry_state_for_tests()
+
+
+def test_sanitize_empty_s3_env_clears_blank_vars(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("MLFLOW_S3_ENDPOINT_URL", "   ")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "real-secret")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "auto")
+
+    _sanitize_empty_s3_env()
+
+    import os
+
+    assert "MLFLOW_S3_ENDPOINT_URL" not in os.environ
+    assert "AWS_ACCESS_KEY_ID" not in os.environ
+    assert os.environ.get("AWS_SECRET_ACCESS_KEY") == "real-secret"
+    assert os.environ.get("AWS_DEFAULT_REGION") == "auto"

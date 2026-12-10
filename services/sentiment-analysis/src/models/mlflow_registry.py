@@ -74,6 +74,20 @@ def _is_truthy(val: str | None) -> bool:
     return (val or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _sanitize_empty_s3_env() -> None:
+    """Hapus placeholder kosong (mis. dari .env) agar boto3 tidak menganggapnya endpoint/credential."""
+    for env_key in (
+        "MLFLOW_S3_ENDPOINT_URL",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_DEFAULT_REGION",
+    ):
+        val = os.environ.get(env_key)
+        if val is not None and not val.strip():
+            os.environ.pop(env_key, None)
+
+
 def redact_uri(uri: str) -> str:
     """Hilangkan username/password dari URI agar aman untuk log dan API status."""
     raw = (uri or "").strip()
@@ -288,6 +302,7 @@ def register_local_models(
     exp_name = get_experiment_name(experiment_name)
     keys = list(model_keys) if model_keys is not None else list(MODEL_SPECS.keys())
 
+    _sanitize_empty_s3_env()
     mlflow.set_tracking_uri(uri)
     mlflow.set_registry_uri(uri)
     mlflow.set_experiment(exp_name)
@@ -451,6 +466,7 @@ def sync_production_models_from_mlflow(
             )
             return dict(_registry_state)
 
+    _sanitize_empty_s3_env()
     mlflow.set_tracking_uri(uri)
     mlflow.set_registry_uri(uri)
     client = MlflowClient(tracking_uri=uri, registry_uri=uri)
@@ -654,6 +670,7 @@ def _cli() -> int:
     if not uri:
         print(json.dumps({"enabled": False, "reason": "MLFLOW_TRACKING_URI kosong."}, indent=2))
         return 0
+    _sanitize_empty_s3_env()
     mlflow.set_tracking_uri(uri)
     mlflow.set_registry_uri(uri)
     client = MlflowClient(tracking_uri=uri, registry_uri=uri)

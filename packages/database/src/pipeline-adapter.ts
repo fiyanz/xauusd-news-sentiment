@@ -234,3 +234,19 @@ export async function queryPipelineRunsFromDb(limit: number = 20) {
       .limit(safeLimit)
   );
 }
+
+export async function queryLatestModelEvaluationFromDb(
+  evalType: string
+): Promise<Record<string, unknown> | null> {
+  const cleanType = evalType.trim();
+  if (!cleanType) return null;
+  const rows = await withDbRetry(() =>
+    db
+      .select()
+      .from(modelEvaluations)
+      .where(eq(modelEvaluations.evalType, cleanType))
+      .orderBy(desc(modelEvaluations.generatedAt))
+      .limit(1)
+  );
+  return rows[0]?.payloadJson ?? null;
+}

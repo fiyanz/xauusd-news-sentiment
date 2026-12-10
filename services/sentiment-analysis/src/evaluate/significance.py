@@ -605,6 +605,17 @@ def build_significance_report(
     with open(output_path, "w") as f:
         json.dump(report, f, indent=2)
 
+    try:
+        from src.db import record_model_evaluation
+
+        record_model_evaluation(
+            "significance",
+            report,
+            model_engine=str(champion_name or "champion_fair_model"),
+        )
+    except Exception as exc:  # noqa: BLE001 - non-fatal agar file/test offline tetap jalan
+        print(f"[DB] Peringatan: gagal simpan model_evaluations (significance): {exc}")
+
     print(f"[Significance] Champion (by {selection_method}): {champion_name}")
     print(
         f"[Significance] rank_ic={report['rank_ic']:+.4f} (p={report['rank_ic_pvalue']}), "
@@ -618,11 +629,19 @@ def build_significance_report(
 
 
 def load_significance_report(path: str = DEFAULT_OUTPUT_PATH) -> dict:
-    """Load ``reports/significance.json``; returns ``{}`` when absent."""
-    if not os.path.exists(path):
-        return {}
-    with open(path, "r") as f:
-        return json.load(f)
+    """Load ``reports/significance.json`` atau fallback dari PostgreSQL when absent."""
+    if os.path.exists(path):
+        with open(path, "r") as f:
+            return json.load(f)
+    try:
+        from src.db import load_latest_model_evaluation
+
+        db_payload = load_latest_model_evaluation("significance")
+        if isinstance(db_payload, dict):
+            return db_payload
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
 
 
 if __name__ == "__main__":

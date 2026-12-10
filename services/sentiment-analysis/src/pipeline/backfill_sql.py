@@ -127,10 +127,34 @@ def run_backfill(service_dir: Path | None = None) -> dict[str, Any]:
         )
         print(f"[Backfill] 6/6 event_forecast_archive: {counts['forecast_archive']}", flush=True)
 
-        # 7. Provenance manifest
+        # 7. Provenance manifest & stateless snapshot (significance, latest_prediction, market_context)
         prov_path = base / "data" / "processed" / "provenance.json"
         if prov_path.exists():
             provenance_manifest = json.loads(prov_path.read_text(encoding="utf-8"))
+
+        sig_path = base / "reports" / "significance.json"
+        if sig_path.exists():
+            sig_payload = json.loads(sig_path.read_text(encoding="utf-8"))
+            counts["significance_id"] = record_model_evaluation(
+                "significance",
+                sig_payload,
+                model_engine=str(sig_payload.get("champion_model") or "champion_fair_model"),
+            )
+
+        pred_path = base / "data" / "processed" / "latest_prediction.json"
+        if pred_path.exists():
+            pred_payload = json.loads(pred_path.read_text(encoding="utf-8"))
+            counts["latest_prediction_id"] = record_model_evaluation(
+                "latest_prediction",
+                pred_payload,
+                model_engine=str(pred_payload.get("model_champion") or "champion_fair_model"),
+            )
+
+        feat_parquet = base / "data" / "processed" / "bucketed_features.parquet"
+        if feat_parquet.exists():
+            from src.models.predict import persist_market_context_snapshot
+
+            counts["market_context_id"] = persist_market_context_snapshot(str(feat_parquet))
 
         status_val = "success"
         return {

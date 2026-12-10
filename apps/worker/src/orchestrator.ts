@@ -34,6 +34,7 @@ export interface WorkerOrchestratorPorts {
   persistEventStudy(report: EventStudyReport): Promise<{ releases: number; reactions: number }>;
   logCollectionRun(entry: CollectionLogInput): Promise<void>;
   writeHeartbeat(): void;
+  statelessDbOnly?: boolean;
   nowMs?: () => number;
   calendarRefreshCooldownMs?: number;
   logger?: Pick<Console, "log" | "warn" | "error">;
@@ -57,11 +58,13 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
   const nowMs = ports.nowMs ?? (() => Date.now());
   const cooldownMs = ports.calendarRefreshCooldownMs ?? DEFAULT_CALENDAR_REFRESH_COOLDOWN_MS;
   const logger = ports.logger ?? console;
+  const statelessDbOnly = Boolean(ports.statelessDbOnly);
   let lastCalendarRefreshAt = 0;
 
   async function refreshCalendarIfPendingRelease(
     releases: EconomicCalendarRaw[]
   ): Promise<{ releases: EconomicCalendarRaw[]; refreshed: boolean }> {
+    if (statelessDbOnly) return { releases, refreshed: false };
     const nowSec = Math.floor(nowMs() / 1000);
     const cutoffSec = nowSec - 14 * 86400;
     const hasPending = releases.some(
@@ -218,31 +221,11 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
         errorLog: cot ? null : "sumber CFTC tidak bisa diakses",
       });
 
-      // 4. Sentiment Pipeline Sync lewat SentimentPeerPort
-      const tSent = nowMs();
-      logger.log("[Worker] Running Macro-Sentiment Pipeline Sync (HTTP)...");
-      const sentRes = await ports.syncSentimentPipeline();
-      await ports.logCollectionRun({
-        sourceName: "sentiment-service",
-        jobType: "SENTIMENT_SYNC",
-        status: sentRes.status,
-        rowsInserted: sentRes.status === "SUCCESS" ? 1 : 0,
-        executionMs: nowMs() - tSent,
-        errorLog: sentRes.error ?? null,
-      });
-
-      // 5. Ingest corpus berita + auto-briefing
-      const tNews = nowMs();
-      try {
-        const newsRes = await ports.ingestNewsCorpus();
-        await ports.logCollectionRun({
-          sourceName: "news-corpus",
-          jobType: "NEWS_INGEST",
-          status: "SUCCESS",
-          rowsInserted: newsRes.inserted,
-          executionMs: nowMs() - tNews,
-        });
-
+      // 4 & 5. Pipeline ML berat & ingest JSONL hanya berjalan bila bukan mode statelessDbOnly
+      if (statelessDbOnly) {
+        logger.log(
+          "[Worker] Mode WORKER_STATELESS_DB_ONLY aktif — skip /sync & ingestNewsCorpus file lokal."
+        );
         const nowSec = Math.floor(nowMs() / 1000);
         const upcomingHigh = releases.find(
           (r) => r.impact === "HIGH" && r.dateUtc > nowSec && r.dateUtc - nowSec <= 4 * 3600
@@ -252,23 +235,60 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
             "pre_event",
             `Rilis HIGH-impact ${upcomingHigh.eventCode} (${upcomingHigh.eventName}) dalam ${Math.round((upcomingHigh.dateUtc - nowSec) / 60)} menit.`
           );
-        } else if (newsRes.inserted > 0) {
-          await ports.triggerAgentAutoBriefing(
-            "auto_news",
-            `${newsRes.inserted} artikel berita XAU/USD baru teringest oleh worker.`
-          );
         }
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        logger.warn(`[Worker] Ingest news corpus gagal: ${msg}`);
+      } else {
+        // 4. Sentiment Pipeline Sync lewat SentimentPeerPort
+        const tSent = nowMs();
+        logger.log("[Worker] Running Macro-Sentiment Pipeline Sync (HTTP)...");
+        const sentRes = await ports.syncSentimentPipeline();
         await ports.logCollectionRun({
-          sourceName: "news-corpus",
-          jobType: "NEWS_INGEST",
-          status: "FAILED",
-          rowsInserted: 0,
-          executionMs: nowMs() - tNews,
-          errorLog: msg,
+          sourceName: "sentiment-service",
+          jobType: "SENTIMENT_SYNC",
+          status: sentRes.status,
+          rowsInserted: sentRes.status === "SUCCESS" ? 1 : 0,
+          executionMs: nowMs() - tSent,
+          errorLog: sentRes.error ?? null,
         });
+
+        // 5. Ingest corpus berita + auto-briefing
+        const tNews = nowMs();
+        try {
+          const newsRes = await ports.ingestNewsCorpus();
+          await ports.logCollectionRun({
+            sourceName: "news-corpus",
+            jobType: "NEWS_INGEST",
+            status: "SUCCESS",
+            rowsInserted: newsRes.inserted,
+            executionMs: nowMs() - tNews,
+          });
+
+          const nowSec = Math.floor(nowMs() / 1000);
+          const upcomingHigh = releases.find(
+            (r) => r.impact === "HIGH" && r.dateUtc > nowSec && r.dateUtc - nowSec <= 4 * 3600
+          );
+          if (upcomingHigh) {
+            await ports.triggerAgentAutoBriefing(
+              "pre_event",
+              `Rilis HIGH-impact ${upcomingHigh.eventCode} (${upcomingHigh.eventName}) dalam ${Math.round((upcomingHigh.dateUtc - nowSec) / 60)} menit.`
+            );
+          } else if (newsRes.inserted > 0) {
+            await ports.triggerAgentAutoBriefing(
+              "auto_news",
+              `${newsRes.inserted} artikel berita XAU/USD baru teringest oleh worker.`
+            );
+          }
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          logger.warn(`[Worker] Ingest news corpus gagal: ${msg}`);
+          await ports.logCollectionRun({
+            sourceName: "news-corpus",
+            jobType: "NEWS_INGEST",
+            status: "FAILED",
+            rowsInserted: 0,
+            executionMs: nowMs() - tNews,
+            errorLog: msg,
+          });
+        }
       }
 
       logger.log(`[Worker] Ingestion Pipeline Finished Successfully in ${nowMs() - start}ms.\n`);
