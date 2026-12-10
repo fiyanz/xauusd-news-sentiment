@@ -1,5 +1,11 @@
 # CI: test + type-check. Dipisahkan dari deploy.yml (yang hanya build+push
 # image) supaya kualitas dicek di push/PR SEBELUM image dibangun.
+#
+# Dataset (harga, kalender, makro, berita, fitur) TIDAK ada di Git. Dataset
+# publik Kaggle diunduh tanpa API key lewat scripts/fetch-kaggle-data.sh dan
+# dipin ke versi tertentu (KAGGLE_DATASET_VERSION) supaya CI reproducible.
+# Naikkan versi ini setiap kali dataset baru dipublikasikan
+# (scripts/publish-kaggle-data.sh).
 name: ci
 
 on:
@@ -9,6 +15,7 @@ on:
       - "apps/**"
       - "packages/**"
       - "services/**"
+      - "scripts/fetch-kaggle-data.sh"
       - "bun.lock"
       - "package.json"
       - "turbo.json"
@@ -16,15 +23,26 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  KAGGLE_DATASET_VERSION: "4"
+
 jobs:
   typescript:
     name: TypeScript (types + test)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.2"
+      - name: Cache dataset Kaggle
+        uses: actions/cache@v4
+        with:
+          path: /tmp/kaggle-cache
+          key: kaggle-data-v${{ env.KAGGLE_DATASET_VERSION }}
+      - name: Unduh dataset publik Kaggle (tanpa API key)
+        run: ./scripts/fetch-kaggle-data.sh --cache-zip /tmp/kaggle-cache/dataset.zip --require-all
       - run: bun install --frozen-lockfile --linker=hoisted
       - run: bun run check-types
       - run: bun run test
@@ -32,17 +50,33 @@ jobs:
   python:
     name: Python (pytest sentiment)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       MLFLOW_DISABLE_AGENT_HINT: "1"
-    defaults:
-      run:
-        working-directory: services/sentiment-analysis
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - run: uv sync --frozen
+      - name: Cache dataset Kaggle
+        uses: actions/cache@v4
+        with:
+          path: /tmp/kaggle-cache
+          key: kaggle-data-v${{ env.KAGGLE_DATASET_VERSION }}
+      - name: Cache model embedding HuggingFace
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-minilm-v1
+      - name: Unduh dataset publik Kaggle (tanpa API key)
+        run: ./scripts/fetch-kaggle-data.sh --cache-zip /tmp/kaggle-cache/dataset.zip --require-all
+      - name: Install dependensi Python
+        working-directory: services/sentiment-analysis
+        run: uv sync --frozen
       # vader_lexicon diunduh sekali (tanpa cache antar-job) — murah.
-      - run: uv run python -m nltk.downloader vader_lexicon
-      - run: uv run pytest -q
+      - name: Unduh NLTK vader_lexicon
+        working-directory: services/sentiment-analysis
+        run: uv run python -m nltk.downloader vader_lexicon
+      - name: Jalankan pytest
+        working-directory: services/sentiment-analysis
+        run: uv run pytest -q

@@ -97,10 +97,13 @@ Variabel penting di `.env`:
 
 ## 5. Deployment Awal: Seed Data, Deploy Model ke MLflow, lalu Up Stack
 
-Volume `sentiment-data` tidak dibake ke image (591 MB riwayat harga XAUUSD sejak 2010 + corpus berita). **Seed dulu volume tersebut sebelum deploy pertama:**
+Volume `sentiment-data` tidak dibake ke image (riwayat harga XAUUSD sejak 2010 + corpus berita). **Seed dulu volume tersebut sebelum deploy pertama** — jika belum punya `services/sentiment-analysis/data/` di VPS, unduh dulu dari dataset publik Kaggle tanpa API key:
 
 ```bash
 cd /opt/xauusd-news-sentiment
+
+# 0) Jika folder services/sentiment-analysis/data belum ada, unduh dari Kaggle (tanpa API key):
+./scripts/fetch-kaggle-data.sh --version 4 --require-all
 
 # 1) Buat & seed volume sentiment-data (ownership uid 10001 = appuser)
 docker volume create xauusd-news-sentiment_sentiment-data

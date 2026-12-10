@@ -257,16 +257,18 @@ pembagian data, serta hasil evaluasi dampak sentimen.
 
 ## 10. Distribusi Dataset
 
-Data olahan (korpus, fitur, bucket, harga, makro) disimpan di Kaggle, bukan di
-repo. Repo hanya berisi kode.
+Data olahan (korpus, fitur, bucket, harga, kalender, makro) disimpan di dataset publik Kaggle, bukan di repo Git. Repo hanya berisi kode.
 
 - **Repo kode:** https://github.com/fiyanz/xauusd-news-sentiment
 - **Dataset:** https://www.kaggle.com/datasets/kyoushin/xauusd-news-sentiment-data
 
-Dataset: `kyoushin/xauusd-news-sentiment-data`
+Dataset: `kyoushin/xauusd-news-sentiment-data` (publik — bisa diunduh **tanpa Kaggle API key**):
 
 ```bash
-# Unduh semua file dataset
+# Cara cepat (tanpa API key, otomatis petakan ke services/sentiment-analysis/data/):
+./scripts/fetch-kaggle-data.sh --version 4 --require-all
+
+# Atau via Kaggle CLI:
 kaggle datasets download -d kyoushin/xauusd-news-sentiment-data -p /tmp/kaggle_data --unzip
 ```
 
@@ -274,14 +276,18 @@ Isi dataset:
 
 | Path | Isi |
 |---|---|
-| `processed/news_corpus.jsonl` | 35.100 artikel berita (korpus) |
-| `processed/features.parquet` | fitur mentah |
-| `processed/bucketed_features.parquet` | bucket 4H + label |
-| `processed/dataset_article.parquet` | dataset level artikel |
-| `price/xauusd_h1_complete.csv` | harga H1 2010–2026 |
-| `price/xauusd_m5.csv`, `xauusd_m15.csv` | intraday |
-| `macro/macro_context.csv` | konteks makro |
-| `loughran_mcdonald.csv` | kamus sentimen keuangan |
+| `raw/price/xauusd_h1_complete.csv` | harga H1 XAU/USD 2010–2026 |
+| `raw/price/xauusd_m5.csv`, `xauusd_m15.csv` | bar intraday M5 & M15 |
+| `raw/calendar/economic_calendar_enriched.csv` | kalender makro AS + surprise PIT |
+| `raw/macro/macro_context.csv` | konteks makro harian (`shift(1)` PIT) |
+| `raw/macro/macro_monthly_indicators.csv` | indikator makro bulanan PIT (`PPI`, `UNRATE`, `CPI`, upah) |
+| `raw/news/news_sentiment_feed.json` | feed berita RSS + skor VADER |
+| `raw/news/hf_gold_news.parquet`, `loughran_mcdonald.csv` | arsip berita HF & kamus Loughran-McDonald |
+| `processed/news_corpus.jsonl` | korpus berita 35k+ artikel (2010–2026) |
+| `processed/dataset_article.parquet`, `dataset_hourly.parquet` | dataset harmonisasi per artikel & per jam |
+| `processed/features.parquet`, `bucketed_features.parquet` | matriks fitur & bucket 4H + label |
+| `processed/upcoming_event_forecasts.json`, `event_forecast_scoreboard.json` | hasil forecast event DL + scoreboard |
+| `processed/forecast_archive/*`, `provenance.json` | arsip Prediksi vs Aktual & manifest lineage |
 
 ## 11. Keamanan & Operasi
 
