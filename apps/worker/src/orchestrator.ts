@@ -34,6 +34,7 @@ export interface WorkerOrchestratorPorts {
   persistEventStudy(report: EventStudyReport): Promise<{ releases: number; reactions: number }>;
   logCollectionRun(entry: CollectionLogInput): Promise<void>;
   writeHeartbeat(): void;
+  syncOpenTrades?: () => Promise<{ synced: boolean }>;
   statelessDbOnly?: boolean;
   nowMs?: () => number;
   calendarRefreshCooldownMs?: number;
@@ -291,6 +292,15 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
         }
       }
 
+      // 6. Sinkronisasi posisi Deriv Demo terbuka -> DB agar SL/TP tertutup otomatis
+      if (ports.syncOpenTrades) {
+        await ports.syncOpenTrades().catch((err) => {
+          logger.warn(
+            `[Worker] Sync posisi Deriv gagal: ${err instanceof Error ? err.message : String(err)}`
+          );
+        });
+      }
+
       logger.log(`[Worker] Ingestion Pipeline Finished Successfully in ${nowMs() - start}ms.\n`);
     } catch (err) {
       logger.error("[Worker] Pipeline Failed:", err);
@@ -311,6 +321,13 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
       const { releases, refreshed } = await refreshCalendarIfPendingRelease(baseReleases);
       if (refreshed) {
         await syncEventStudies(releases);
+      }
+      if (ports.syncOpenTrades) {
+        await ports.syncOpenTrades().catch((err) => {
+          logger.warn(
+            `[Worker] Tail sync posisi Deriv gagal: ${err instanceof Error ? err.message : String(err)}`
+          );
+        });
       }
       ports.writeHeartbeat();
     } catch (err) {

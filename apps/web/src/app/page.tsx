@@ -432,7 +432,7 @@ export default function MarketTradingTerminal() {
           }).catch(() => null);
           if (!calRes || !calRes.ok) {
             calRes = await fetch("/api/v1/calendar/upcoming", {
-              signal: AbortSignal.timeout(2000),
+              signal: AbortSignal.timeout(6000),
             }).catch(() => null);
           }
           if (calRes && calRes.ok) {
@@ -483,7 +483,7 @@ export default function MarketTradingTerminal() {
         const fetchForecasts = async () => {
           const evFcRes = await fetch("/api/v1/analytics/event-forecasts", {
             cache: "no-store",
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(12_000),
           }).catch(() => null);
           if (evFcRes && evFcRes.ok) {
             const ef = (await evFcRes.json()) as EventForecastBundleResponse;
@@ -503,12 +503,26 @@ export default function MarketTradingTerminal() {
         const fetchTrades = async () => {
           const tradesRes = await fetch("/api/agent/trades?limit=50", {
             cache: "no-store",
-            signal: AbortSignal.timeout(4000),
+            signal: AbortSignal.timeout(6000),
           }).catch(() => null);
           if (tradesRes && tradesRes.ok) {
             const tJson = await tradesRes.json();
             if (Array.isArray(tJson?.trades)) {
-              setTrades(tJson.trades as TradeProposal[]);
+              const list = tJson.trades as TradeProposal[];
+              setTrades(list);
+              if (list.some((t) => t.status === "open")) {
+                void fetch("/api/agent/trades/sync", {
+                  method: "POST",
+                  signal: AbortSignal.timeout(15_000),
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((syncJson) => {
+                    if (Array.isArray(syncJson?.trades)) {
+                      setTrades(syncJson.trades as TradeProposal[]);
+                    }
+                  })
+                  .catch(() => null);
+              }
             }
           }
         };

@@ -100,6 +100,32 @@ function writeHeartbeat(): void {
   }
 }
 
+async function syncOpenTrades(): Promise<{ synced: boolean }> {
+  const listRes = await fetch(`${API_INTERNAL_URL}/api/v1/agent/trades?limit=20`, {
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  if (!listRes || !listRes.ok) return { synced: false };
+  const listJson = (await listRes.json().catch(() => null)) as {
+    configured?: boolean;
+    trades?: Array<{ status?: string }>;
+  } | null;
+  if (!listJson?.configured || !Array.isArray(listJson.trades)) {
+    return { synced: false };
+  }
+  const hasOpen = listJson.trades.some((t) => t.status === "open");
+  if (!hasOpen) return { synced: false };
+
+  const syncRes = await fetch(`${API_INTERNAL_URL}/api/v1/agent/trades/sync`, {
+    method: "POST",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!syncRes.ok) {
+    throw new Error(`HTTP ${syncRes.status}`);
+  }
+  console.log("[Worker] Auto-synced open Deriv Demo positions with DB.");
+  return { synced: true };
+}
+
 async function syncDerivCandles(): Promise<{ filled: number; skipped: boolean }> {
   if (!DERIV_APP_ID) {
     console.warn("[Worker] DERIV_APP_ID kosong — candle Deriv dilewati.");
@@ -238,6 +264,7 @@ const orchestrator = createWorkerOrchestrator({
   persistEventStudy,
   logCollectionRun,
   writeHeartbeat,
+  syncOpenTrades,
   statelessDbOnly: process.env.WORKER_STATELESS_DB_ONLY === "true",
 });
 

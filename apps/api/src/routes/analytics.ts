@@ -31,7 +31,24 @@ const analyticsRoutes: FastifyPluginAsync<{
 }> = async (fastify, { client, sentimentPeer: injectedPeer, fastRefreshCooldownMs }) => {
   const sentimentPeer = injectedPeer ?? createHttpSentimentPeer();
   const cooldownMs = fastRefreshCooldownMs ?? DEFAULT_FAST_REFRESH_COOLDOWN_MS;
+  const dbFirst = process.env.STATELESS_DB_FIRST === "true";
   let lastFastRefreshAtMs = 0;
+
+  async function resolveDbFirstOrPeer<TDb, TPeer = TDb>(
+    fromDb: () => Promise<TDb | null>,
+    fromPeer: () => Promise<TPeer | null>
+  ): Promise<{ value: TDb | TPeer; source: "postgres" | "sentiment" } | null> {
+    if (dbFirst) {
+      const dbVal = await fromDb().catch(() => null);
+      if (dbVal !== null) return { value: dbVal, source: "postgres" };
+      const peerVal = await fromPeer();
+      return peerVal !== null ? { value: peerVal, source: "sentiment" } : null;
+    }
+    const peerVal = await fromPeer();
+    if (peerVal !== null) return { value: peerVal, source: "sentiment" };
+    const dbVal = await fromDb().catch(() => null);
+    return dbVal !== null ? { value: dbVal, source: "postgres" } : null;
+  }
 
   fastify.get<{ Params: { eventCode: string } }>(
     "/api/v1/analytics/event-study/:eventCode",
@@ -72,27 +89,17 @@ const analyticsRoutes: FastifyPluginAsync<{
   );
 
   fastify.get("/api/v1/analytics/macro-sentiment/latest", async () => {
-    const pred = await sentimentPeer.getPrediction({ timeoutMs: 5000 });
-    if (pred) {
+    const resolved = await resolveDbFirstOrPeer(
+      () => queryLatestModelEvaluationFromDb("latest_prediction"),
+      () => sentimentPeer.getPrediction({ timeoutMs: 5000 })
+    );
+    if (resolved) {
       return {
-        ...pred,
+        ...resolved.value,
         status: "ok",
+        ...(resolved.source === "postgres" ? { source: "postgres" } : {}),
         disclaimer: COMPLIANCE_DISCLAIMER_FR10,
       };
-    }
-
-    try {
-      const dbPred = await queryLatestModelEvaluationFromDb("latest_prediction");
-      if (dbPred) {
-        return {
-          ...dbPred,
-          status: "ok",
-          source: "postgres",
-          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-        };
-      }
-    } catch {
-      // Lanjut kembalikan status unavailable jika DB juga gagal.
     }
 
     return {
@@ -114,27 +121,17 @@ const analyticsRoutes: FastifyPluginAsync<{
   });
 
   fastify.get("/api/v1/analytics/significance", async () => {
-    const significance = await sentimentPeer.getSignificance({ timeoutMs: 5000 });
-    if (significance) {
+    const resolved = await resolveDbFirstOrPeer(
+      () => queryLatestModelEvaluationFromDb("significance"),
+      () => sentimentPeer.getSignificance({ timeoutMs: 5000 })
+    );
+    if (resolved) {
       return {
         status: "ok",
-        significance,
+        significance: resolved.value,
+        ...(resolved.source === "postgres" ? { source: "postgres" } : {}),
         disclaimer: COMPLIANCE_DISCLAIMER_FR10,
       };
-    }
-
-    try {
-      const dbSig = await queryLatestModelEvaluationFromDb("significance");
-      if (dbSig) {
-        return {
-          status: "ok",
-          significance: dbSig,
-          source: "postgres",
-          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-        };
-      }
-    } catch {
-      // Lanjut ke unavailable jika DB juga gagal.
     }
 
     return {
@@ -146,26 +143,16 @@ const analyticsRoutes: FastifyPluginAsync<{
   });
 
   fastify.get("/api/v1/analytics/event-forecasts", async () => {
-    const payload = await sentimentPeer.getEventForecasts({ timeoutMs: 5000 });
-    if (payload) {
+    const resolved = await resolveDbFirstOrPeer(
+      () => queryLatestEventForecastsFromDb(),
+      () => sentimentPeer.getEventForecasts({ timeoutMs: 5000 })
+    );
+    if (resolved) {
       return {
-        ...payload,
+        ...resolved.value,
         status: "ok",
         disclaimer: COMPLIANCE_DISCLAIMER_FR10,
       };
-    }
-
-    try {
-      const dbPayload = await queryLatestEventForecastsFromDb();
-      if (dbPayload) {
-        return {
-          ...dbPayload,
-          status: "ok",
-          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-        };
-      }
-    } catch {
-      // Lanjut kembalikan status unavailable jika DB juga gagal.
     }
 
     return {
@@ -252,27 +239,17 @@ const analyticsRoutes: FastifyPluginAsync<{
   );
 
   fastify.get("/api/v1/analytics/event-evaluation", async () => {
-    const payload = await sentimentPeer.getEventEvaluation({ timeoutMs: 5000 });
-    if (payload) {
+    const resolved = await resolveDbFirstOrPeer(
+      () => queryLatestModelEvaluationFromDb("event_walk_forward"),
+      () => sentimentPeer.getEventEvaluation({ timeoutMs: 5000 })
+    );
+    if (resolved) {
       return {
-        ...payload,
+        ...resolved.value,
         status: "ok",
+        ...(resolved.source === "postgres" ? { source: "postgres" } : {}),
         disclaimer: COMPLIANCE_DISCLAIMER_FR10,
       };
-    }
-
-    try {
-      const dbEval = await queryLatestModelEvaluationFromDb("event_walk_forward");
-      if (dbEval) {
-        return {
-          ...dbEval,
-          status: "ok",
-          source: "postgres",
-          disclaimer: COMPLIANCE_DISCLAIMER_FR10,
-        };
-      }
-    } catch {
-      // Lanjut ke unavailable jika DB juga gagal.
     }
 
     return {

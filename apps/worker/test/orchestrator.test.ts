@@ -181,12 +181,14 @@ describe("WorkerOrchestrator (Candidate #5)", () => {
     const syncSentiment = vi.fn(async () => ({ status: "SUCCESS" as const }));
     const ingestNews = vi.fn(async () => ({ inserted: 5 }));
     const refreshCal = vi.fn(async () => true);
+    const syncTrades = vi.fn(async () => ({ synced: true }));
 
     const ports = makeBasePorts({
       statelessDbOnly: true,
       syncSentimentPipeline: syncSentiment,
       ingestNewsCorpus: ingestNews,
       refreshCalendarOnService: refreshCal,
+      syncOpenTrades: syncTrades,
       fetchEconomicCalendar: async () => [
         {
           eventCode: "CPI",
@@ -208,6 +210,7 @@ describe("WorkerOrchestrator (Candidate #5)", () => {
     expect(syncSentiment).not.toHaveBeenCalled();
     expect(ingestNews).not.toHaveBeenCalled();
     expect(refreshCal).not.toHaveBeenCalled();
+    expect(syncTrades).toHaveBeenCalledTimes(2);
     expect(ports.logs.map((l) => l.jobType)).toEqual([
       "CANDLE_GAP_HEAL",
       "CALENDAR_SYNC",

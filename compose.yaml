@@ -165,6 +165,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL wajib diisi di .env (Cloud PostgreSQL / TiDB Cloud)}
       REPO_ROOT: /app
       SENTIMENT_SERVICE_URL: http://sentiment:8000
+      STATELESS_DB_FIRST: ${STATELESS_DB_FIRST:-true}
       PORT_API: "4000"
     networks:
       default:
