@@ -31,6 +31,13 @@ if [[ "$ARTIFACTS_DEST" != *://* ]]; then
   mkdir -p "$ARTIFACTS_DEST"
 fi
 
+# Izinkan hostname internal Docker Compose (`mlflow:5000`) pada middleware DNS-rebinding MLflow 3.x.
+export MLFLOW_SERVER_ALLOWED_HOSTS="${MLFLOW_SERVER_ALLOWED_HOSTS:-mlflow:5000,mlflow,localhost:*,127.0.0.1:*}"
+
+# Kompatibilitas boto3 >= 1.36 dengan Cloudflare R2 (hindari header checksum CRC32 otomatis).
+export AWS_REQUEST_CHECKSUM_CALCULATION="${AWS_REQUEST_CHECKSUM_CALCULATION:-when_required}"
+export AWS_RESPONSE_CHECKSUM_VALIDATION="${AWS_RESPONSE_CHECKSUM_VALIDATION:-when_required}"
+
 exec mlflow server \
   --host 0.0.0.0 \
   --port 5000 \

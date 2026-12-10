@@ -53,7 +53,10 @@ services:
       MLFLOW_BACKEND_STORE_URI: ${MLFLOW_BACKEND_STORE_URI:-sqlite:////mlflow/data/mlflow.db}
       MLFLOW_ARTIFACTS_DESTINATION: ${MLFLOW_ARTIFACTS_DESTINATION:-/mlflow/artifacts}
       MLFLOW_WORKERS: ${MLFLOW_WORKERS:-1}
+      MLFLOW_SERVER_ALLOWED_HOSTS: ${MLFLOW_SERVER_ALLOWED_HOSTS:-mlflow:5000,mlflow,localhost:*,127.0.0.1:*}
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-auto}
+      AWS_REQUEST_CHECKSUM_CALCULATION: ${AWS_REQUEST_CHECKSUM_CALCULATION:-when_required}
+      AWS_RESPONSE_CHECKSUM_VALIDATION: ${AWS_RESPONSE_CHECKSUM_VALIDATION:-when_required}
     ports:
       # Default bind ke loopback host; port 5050 agar tidak bentrok dengan port 5000.
       - "${MLFLOW_BIND_HOST:-127.0.0.1}:${MLFLOW_PORT:-5050}:5000"
@@ -163,6 +166,10 @@ services:
       REPO_ROOT: /app
       SENTIMENT_SERVICE_URL: http://sentiment:8000
       PORT_API: "4000"
+    networks:
+      default:
+        aliases:
+          - xauusd-api
     depends_on:
       sentiment:
         condition: service_healthy
@@ -223,6 +230,10 @@ services:
       HOSTNAME: 0.0.0.0
       PORT_API: "4000"
       API_INTERNAL_URL: http://api:4000
+    networks:
+      default:
+        aliases:
+          - xauusd-web
     depends_on:
       api:
         condition: service_healthy
@@ -252,7 +263,7 @@ services:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80/"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/"]
       interval: 10s
       timeout: 3s
       retries: 3
