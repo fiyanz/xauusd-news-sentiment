@@ -71,7 +71,7 @@ def _to_article(title: str, body: str, url: str, published: str, feed: str) -> d
 
 
 def fetch_newsapi_org(
-    corpus_path: str = "data/processed/news_corpus.jsonl",
+    corpus_path: str | None = "data/processed/news_corpus.jsonl",
     query: str = "gold XAUUSD",
     max_pages: int = 20,
     page_size: int = 100,
@@ -126,19 +126,23 @@ def fetch_newsapi_org(
 
     if not collected:
         return 0
-    added = append_articles(corpus_path, collected)
-    print(f"[NewsAPI.org] +{added} artikel berisi baru di korpus.")
+    added = 0
+    if corpus_path:
+        added = append_articles(corpus_path, collected)
+        print(f"[NewsAPI.org] +{added} artikel berisi baru di korpus.")
     try:
         from src.db import upsert_news_articles
 
-        upsert_news_articles(collected)
+        db_added = upsert_news_articles(collected)
+        if not corpus_path:
+            added = db_added
     except Exception as exc:  # noqa: BLE001
         print(f"[DB] Peringatan: gagal sinkron NewsAPI.org ke news_articles: {exc}")
     return added
 
 
 def fetch_gnews(
-    corpus_path: str = "data/processed/news_corpus.jsonl",
+    corpus_path: str | None = "data/processed/news_corpus.jsonl",
     query: str = "gold XAUUSD",
     max_pages: int = 20,
     page_size: int = 100,
@@ -192,12 +196,16 @@ def fetch_gnews(
 
     if not collected:
         return 0
-    added = append_articles(corpus_path, collected)
-    print(f"[GNews] +{added} artikel berisi baru di korpus.")
+    added = 0
+    if corpus_path:
+        added = append_articles(corpus_path, collected)
+        print(f"[GNews] +{added} artikel berisi baru di korpus.")
     try:
         from src.db import upsert_news_articles
 
-        upsert_news_articles(collected)
+        db_added = upsert_news_articles(collected)
+        if not corpus_path:
+            added = db_added
     except Exception as exc:  # noqa: BLE001
         print(f"[DB] Peringatan: gagal sinkron GNews ke news_articles: {exc}")
     return added

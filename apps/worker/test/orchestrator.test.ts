@@ -177,7 +177,7 @@ describe("WorkerOrchestrator (Candidate #5)", () => {
     expect(ports.logs[0]!.errorLog).toContain("1 event code gagal");
   });
 
-  it("mode statelessDbOnly melewati syncSentimentPipeline, ingestNewsCorpus, dan refreshCalendarOnService", async () => {
+  it("mode statelessDbOnly tetap memicu syncSentimentPipeline & refreshCalendarOnService, hanya melewati ingestNewsCorpus lokal", async () => {
     const syncSentiment = vi.fn(async () => ({ status: "SUCCESS" as const }));
     const ingestNews = vi.fn(async () => ({ inserted: 5 }));
     const refreshCal = vi.fn(async () => true);
@@ -185,11 +185,22 @@ describe("WorkerOrchestrator (Candidate #5)", () => {
 
     const ports = makeBasePorts({
       statelessDbOnly: true,
+      calendarRefreshCooldownMs: 0,
       syncSentimentPipeline: syncSentiment,
       ingestNewsCorpus: ingestNews,
       refreshCalendarOnService: refreshCal,
       syncOpenTrades: syncTrades,
       fetchEconomicCalendar: async () => [
+        {
+          eventCode: "CPI",
+          eventName: "Core CPI m/m",
+          dateUtc: 1_796_000_000 - 1800,
+          actual: null,
+          forecast: 0.2,
+          previous: 0.2,
+          impact: "HIGH",
+          historicalStdDev: 0.1,
+        },
         {
           eventCode: "CPI",
           eventName: "Core CPI m/m",
@@ -207,15 +218,17 @@ describe("WorkerOrchestrator (Candidate #5)", () => {
     await orch.runFullCycle();
     await orch.runTailCycle();
 
-    expect(syncSentiment).not.toHaveBeenCalled();
+    expect(syncSentiment).toHaveBeenCalledTimes(1);
     expect(ingestNews).not.toHaveBeenCalled();
-    expect(refreshCal).not.toHaveBeenCalled();
+    expect(refreshCal).toHaveBeenCalledTimes(2);
     expect(syncTrades).toHaveBeenCalledTimes(2);
     expect(ports.logs.map((l) => l.jobType)).toEqual([
       "CANDLE_GAP_HEAL",
       "CALENDAR_SYNC",
       "EVENT_STUDY",
       "COT_SYNC",
+      "SENTIMENT_SYNC",
+      "EVENT_STUDY",
     ]);
     expect(ports.briefings).toHaveLength(1);
     expect(ports.briefings[0]!.triggerSource).toBe("pre_event");

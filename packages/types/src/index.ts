@@ -447,3 +447,30 @@ export interface EventForecastBundleResponse {
   };
   disclaimer?: string;
 }
+
+/**
+ * Petakan baris kalender makro ke kode forecast Stage-1 kanonik (`nfp | cpi | pce | fomc`).
+ * Mengecualikan sub-seri CPI (`Core CPI m/m`, `CPI y/y`, `Core CPI y/y`) agar prediksi headline
+ * `CPI m/m` tidak tertempel ganda ke baris inti/tahunan.
+ */
+export function mapCalendarForecastEventCode(
+  eventCode: string | null | undefined,
+  eventName: string | null | undefined
+): "" | "nfp" | "cpi" | "pce" | "fomc" {
+  const code = (eventCode ?? "").trim().toLowerCase();
+  const name = (eventName ?? "").trim().toLowerCase();
+  const combined = `${code} ${name}`.trim();
+  if (!combined) return "";
+  if (combined.includes("nfp") || combined.includes("non-farm")) return "nfp";
+  if (combined.includes("pce")) return "pce";
+  if (combined.includes("fomc") || combined.includes("rate decision")) return "fomc";
+  if (combined.includes("cpi")) {
+    if (name) {
+      if (name.includes("core")) return "";
+      if (name.includes("cpi m/m") || name === "cpi" || name === "cpi (mom)") return "cpi";
+      return "";
+    }
+    return code === "cpi" ? "cpi" : "";
+  }
+  return "";
+}

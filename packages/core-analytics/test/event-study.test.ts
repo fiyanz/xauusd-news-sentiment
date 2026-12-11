@@ -221,4 +221,46 @@ describe("runEventStudy: window di sekitar tanggal rilis", () => {
     // Candle T+5400 di luar window tidak boleh ikut reaksi.
     expect(report.reactions.find((r) => r.windowMinutes === 60)?.endPrice).toBe(2733);
   });
+
+  it("jadwal masa depan & pidato Speaks tidak menggeser rilis historis FOMC (dedupe per hari)", async () => {
+    const pastFomc = release({
+      eventCode: "FOMC",
+      eventName: "FOMC Statement & Rate Decision",
+      dateUtc: T,
+      actual: 4.0,
+      previous: 4.0,
+    });
+    const pastSecondary = release({
+      eventCode: "FOMC",
+      eventName: "FOMC Press Conference",
+      dateUtc: T + 1800,
+      actual: null,
+      previous: null,
+    });
+    const futureSpeaks = release({
+      eventCode: "FOMC",
+      eventName: "FOMC Member Waller Speaks",
+      dateUtc: T + 86400,
+      actual: null,
+      previous: null,
+    });
+    const future2027 = Array.from({ length: 8 }, (_, i) =>
+      release({
+        eventCode: "FOMC",
+        eventName: "FOMC Statement & Rate Decision",
+        dateUtc: T + (30 + i * 45) * 86400,
+        actual: null,
+        previous: null,
+      })
+    );
+    const report = await runEventStudy("FOMC", {
+      candles: fakeCandles(SERIES),
+      calendar: fakeCalendar([pastFomc, pastSecondary, futureSpeaks, ...future2027]),
+      now: () => T + 43200,
+    });
+    expect(report.historicalLogs).toHaveLength(1);
+    expect(report.historicalLogs[0]?.name).toBe("FOMC Statement & Rate Decision");
+    expect(report.reactions).toHaveLength(3);
+    expect(report.aggregatedStats?.totalReleases).toBe(1);
+  });
 });

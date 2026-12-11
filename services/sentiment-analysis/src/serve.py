@@ -217,23 +217,54 @@ class PredictNewsRequest(BaseModel):
     articles: list[NewsArticleInput] | None = None
 
 
-def _run_sync_background() -> None:
-    """Worker thread: jalankan pipeline penuh, lalu catat hasil akhirnya."""
-    result, error = "error", None
-    try:
-        from src.pipeline.sync import run_full_sync
+def _run_sync_job(runner, *, thread_name: str):
+    """Jalankan worker sync non-blocking di bawah single-flight lock."""
+    if not _sync_lock.acquire(blocking=False):
+        return JSONResponse({"status": "already_running"}, status_code=409)
 
-        run_full_sync(write_prediction=True, trigger_source="api")
-        result = "success"
-    except Exception as exc:  # noqa: BLE001 - error apa pun harus tercatat, bukan men-crash service
-        error = f"{type(exc).__name__}: {exc}"
-    finally:
+    with _state_lock:
+        _sync_state["running"] = True
+        _sync_state["last_started_at"] = _now_utc()
+
+    def _target() -> None:
+        result, error = "error", None
+        try:
+            runner()
+            result = "success"
+        except Exception as exc:  # noqa: BLE001 - error apa pun harus tercatat, bukan men-crash service
+            error = f"{type(exc).__name__}: {exc}"
+        finally:
+            with _state_lock:
+                _sync_state["running"] = False
+                _sync_state["last_finished_at"] = _now_utc()
+                _sync_state["last_result"] = result
+                _sync_state["last_error"] = error
+            _sync_lock.release()
+
+    try:
+        threading.Thread(target=_target, name=thread_name, daemon=True).start()
+    except Exception:
         with _state_lock:
             _sync_state["running"] = False
             _sync_state["last_finished_at"] = _now_utc()
-            _sync_state["last_result"] = result
-            _sync_state["last_error"] = error
+            _sync_state["last_result"] = "error"
+            _sync_state["last_error"] = "gagal memulai thread sync"
         _sync_lock.release()
+        raise
+
+    return JSONResponse({"status": "accepted"}, status_code=202)
+
+
+def _run_full_sync_job() -> None:
+    from src.pipeline.sync import run_full_sync
+
+    run_full_sync(write_prediction=True, trigger_source="api")
+
+
+def _run_stateless_sync_job() -> None:
+    from src.pipeline.stateless_sync import run_stateless_db_sync
+
+    run_stateless_db_sync(trigger_source="worker_stateless")
 
 
 @app.get("/health")
@@ -289,31 +320,44 @@ def trigger_sync():
         return JSONResponse(
             {
                 "status": "disabled",
-                "reason": "Heavy pipeline sync dinonaktifkan di server stateless (dijalankan eksternal ke Cloud DB).",
+                "reason": "Heavy pipeline sync dinonaktifkan di server stateless (gunakan /stateless/sync untuk sync in-app DB-only).",
             },
             status_code=503,
         )
+    return _run_sync_job(_run_full_sync_job, thread_name="pipeline-sync")
+
+
+@app.post("/stateless/sync", status_code=202)
+def trigger_stateless_sync(request: Request):
+    """Sync in-app DB-first (kalender/makro/berita/forecast/prediksi) memakai scratch /tmp."""
+    auth_err = _verify_pipeline_token(request, require_configured=False)
+    if auth_err is not None:
+        return auth_err
+    return _run_sync_job(_run_stateless_sync_job, thread_name="stateless-sync")
+
+
+@app.post("/stateless/calendar/refresh")
+def refresh_calendar_stateless_endpoint(request: Request, force_refresh: bool = True):
+    """Refresh kalender ekonomi + aktual BLS/FRED ke Cloud DB tanpa meninggalkan file server."""
+    auth_err = _verify_pipeline_token(request, require_configured=False)
+    if auth_err is not None:
+        return auth_err
     if not _sync_lock.acquire(blocking=False):
-        return JSONResponse({"status": "already_running"}, status_code=409)
-
-    with _state_lock:
-        _sync_state["running"] = True
-        _sync_state["last_started_at"] = _now_utc()
-
+        return JSONResponse({"status": "busy", "reason": "Sync lain sedang berjalan."}, status_code=409)
     try:
-        threading.Thread(
-            target=_run_sync_background, name="pipeline-sync", daemon=True
-        ).start()
-    except Exception:
-        with _state_lock:
-            _sync_state["running"] = False
-            _sync_state["last_finished_at"] = _now_utc()
-            _sync_state["last_result"] = "error"
-            _sync_state["last_error"] = "gagal memulai thread sync"
-        _sync_lock.release()
-        raise
+        from src.pipeline.stateless_sync import refresh_calendar_stateless
 
-    return {"status": "accepted"}
+        return JSONResponse(
+            refresh_calendar_stateless(force_refresh=force_refresh, pre_event_forecasts=True)
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Serve] /stateless/calendar/refresh gagal: {type(exc).__name__}: {exc}")
+        return JSONResponse(
+            {"status": "unavailable", "reason": "Gagal memperbarui kalender stateless ke DB; cek log server."},
+            status_code=503,
+        )
+    finally:
+        _sync_lock.release()
 
 
 @app.get("/sync/status")
@@ -558,13 +602,25 @@ def predict_news(req: PredictNewsRequest):
             status_code=400,
         )
 
-    from src.models.predict import predict_news_with_existing_model
+    try:
+        from src.models.predict import predict_news_with_existing_model
 
-    result = predict_news_with_existing_model(
-        articles,
-        current_gold_price=req.current_gold_price,
-        write_latest=False,
-    )
+        result = predict_news_with_existing_model(
+            articles,
+            current_gold_price=req.current_gold_price,
+            write_latest=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+
+        traceback.print_exc()
+        return JSONResponse(
+            {
+                "status": "unavailable",
+                "reason": f"Gagal menjalankan model prediksi berita: {type(exc).__name__}: {exc}",
+            },
+            status_code=503,
+        )
     if result.get("status") == "unavailable":
         return JSONResponse(result, status_code=503)
     return JSONResponse(result)

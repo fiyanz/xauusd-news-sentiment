@@ -44,6 +44,37 @@ export interface DrizzleWriteCandleRow {
 const BATCH_SIZE = 500;
 const WRITE_MAX_ATTEMPTS = 4;
 
+const TF_GRANULARITY_SEC: Record<string, number> = {
+  "5m": 300,
+  "15m": 900,
+  "30m": 1800,
+  "1h": 3600,
+  "4h": 14400,
+  "1D": 86400,
+};
+
+function alignCandleEpoch(tf: string, timestampUtc: number): number {
+  const gran = TF_GRANULARITY_SEC[tf];
+  if (!gran || !Number.isFinite(timestampUtc)) return timestampUtc;
+  return Math.floor(timestampUtc / gran) * gran;
+}
+
+export async function purgeUnalignedCandlesFromDb(symbol = "XAUUSD"): Promise<number> {
+  const deleted = await db
+    .delete(priceCandles)
+    .where(
+      sql`${priceCandles.symbol} = ${symbol} AND (
+        (${priceCandles.timeframe} = '15m' AND MOD(${priceCandles.timestampUtc}, 900) <> 0)
+        OR (${priceCandles.timeframe} = '30m' AND MOD(${priceCandles.timestampUtc}, 1800) <> 0)
+        OR (${priceCandles.timeframe} = '1h' AND MOD(${priceCandles.timestampUtc}, 3600) <> 0)
+        OR (${priceCandles.timeframe} = '4h' AND MOD(${priceCandles.timestampUtc}, 14400) <> 0)
+        OR (${priceCandles.timeframe} = '1D' AND MOD(${priceCandles.timestampUtc}, 86400) <> 0)
+      )`
+    )
+    .returning({ id: priceCandles.id });
+  return deleted.length;
+}
+
 export function createDrizzleCandleReader(symbol = "XAUUSD") {
   return {
     async queryCandles(
@@ -51,10 +82,14 @@ export function createDrizzleCandleReader(symbol = "XAUUSD") {
       limit: number,
       toTimestampSec?: number
     ): Promise<DrizzleCandleRow[]> {
+      const gran = TF_GRANULARITY_SEC[timeframe];
       const conditions = [
         eq(priceCandles.symbol, symbol),
         eq(priceCandles.timeframe, timeframe),
       ];
+      if (gran) {
+        conditions.push(sql`MOD(${priceCandles.timestampUtc}, ${gran}) = 0`);
+      }
       if (toTimestampSec !== undefined && Number.isFinite(toTimestampSec)) {
         conditions.push(lte(priceCandles.timestampUtc, toTimestampSec));
       }
@@ -122,10 +157,17 @@ export async function upsertDrizzlePriceCandles(
   policy: DrizzleCandleConflictPolicy = "skip-existing"
 ): Promise<number> {
   if (rows.length === 0) return 0;
-  const withId = rows.map((r) => ({
-    ...r,
-    id: `${r.symbol}_${r.timeframe}_${r.timestampUtc}`,
-  }));
+  const deduped = new Map<string, DrizzleWriteCandleRow & { id: string }>();
+  for (const r of rows) {
+    const timestampUtc = alignCandleEpoch(r.timeframe, r.timestampUtc);
+    const id = `${r.symbol}_${r.timeframe}_${timestampUtc}`;
+    deduped.set(id, {
+      ...r,
+      timestampUtc,
+      id,
+    });
+  }
+  const withId = Array.from(deduped.values());
   // Guard provenance: hanya `deriv-cfd` yang boleh refresh; selain itu selalu skip-existing.
   const refreshRows =
     policy === "refresh" ? withId.filter((r) => r.source === "deriv-cfd") : [];

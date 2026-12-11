@@ -3,7 +3,7 @@
  * Adapter in-memory DB + fake Deriv = seam nyata kedua (produksi: drizzle + DerivClient).
  */
 import { describe, it, expect } from "vitest";
-import { healCandleGap, type GapDbPort, type GapDerivPort } from "../src/gap-recovery.js";
+import { healCandleGap, normalizeDerivCandles, type GapDbPort, type GapDerivPort } from "../src/index.js";
 import type { StoredCandleRow } from "../src/candle-repository.js";
 
 type DC = { epoch: number; open: number; high: number; low: number; close: number };
@@ -148,5 +148,24 @@ describe("healCandleGap", () => {
     const refreshed = db.rows.find((r) => r.timestampUtc === maxTs);
     expect(refreshed?.close).toBe(96);
     expect(refreshed?.low).toBe(95);
+  });
+
+  it("normalizeDerivCandles men-snap epoch unaligned Deriv (mis. 20:06 & 20:30) ke satu bucket 20:00", () => {
+    const baseHour = Math.floor(1_796_932_800 / 3600) * 3600;
+    const out = normalizeDerivCandles(
+      [
+        { epoch: baseHour + 360, open: 3770, high: 3775, low: 3762, close: 3764 },
+        { epoch: baseHour + 1800, open: 3770, high: 3772, low: 3760, close: 3765 },
+      ],
+      3600
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toEqual({
+      epoch: baseHour,
+      open: 3770,
+      high: 3775,
+      low: 3760,
+      close: 3765,
+    });
   });
 });

@@ -21,7 +21,10 @@ export async function GET(request: Request) {
     });
     if (apiRes.ok) {
       const data = await apiRes.json();
-      return NextResponse.json({ ...data, disclaimer: DISCLAIMER });
+      return NextResponse.json(
+        { ...data, disclaimer: DISCLAIMER },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
   } catch {}
 
@@ -39,7 +42,7 @@ export async function GET(request: Request) {
     },
     {
       headers: {
-        "Cache-Control": "public, max-age=10, stale-while-revalidate=60",
+        "Cache-Control": "no-store",
       },
     }
   );

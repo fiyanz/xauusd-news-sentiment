@@ -10,7 +10,11 @@ import { getCandles } from "@repo/financial-clients";
 import type { FinancialClient, CandleDbPort, CandleProvenance, StoredCandleRow } from "@repo/financial-clients";
 import type { Timeframe } from "@repo/types";
 import { COMPLIANCE_DISCLAIMER_FR10, TimeframeSchema } from "@repo/types";
-import { createDrizzleCandleReader, upsertDrizzlePriceCandles } from "@repo/database";
+import {
+  createDrizzleCandleReader,
+  purgeUnalignedCandlesFromDb,
+  upsertDrizzlePriceCandles,
+} from "@repo/database";
 import { getSharedDerivClient } from "../feed/deriv-sse.js";
 
 /**
@@ -23,6 +27,22 @@ const candleCache = new Map<string, { at: number; payload: unknown }>();
 const CANDLE_CACHE_TTL_MS = 5_000;
 const TAIL_SYNC_MIN_MS = 6_000;
 const lastTailSyncByTf = new Map<string, number>();
+const initialWindowRepairedByTf = new Set<string>();
+
+let unalignedPurgePromise: Promise<void> | null = null;
+
+function ensureUnalignedPurgedOnce(): Promise<void> {
+  if (!unalignedPurgePromise) {
+    unalignedPurgePromise = purgeUnalignedCandlesFromDb("XAUUSD")
+      .then((deleted) => {
+        if (deleted > 0) candleCache.clear();
+      })
+      .catch(() => {
+        unalignedPurgePromise = null;
+      });
+  }
+  return unalignedPurgePromise;
+}
 
 const TF_GRANULARITY: Record<string, number> = {
   "15m": 900,
@@ -45,23 +65,44 @@ async function overlayLiveDerivTail(
   const lastRow = rows[rows.length - 1];
   const lastTs = lastRow?.timestampUtc ?? 0;
   const lastSync = lastTailSyncByTf.get(tf) ?? 0;
+  const needsInitialWindowRepair = !initialWindowRepairedByTf.has(tf);
 
-  if (lastTs >= currentBucket && Date.now() - lastSync < TAIL_SYNC_MIN_MS) {
+  // Deteksi lubang interior pada ~60 bar terakhir (selisih > 4 jam di luar break akhir pekan)
+  let hasInteriorHole = false;
+  const scanStart = Math.max(1, rows.length - 60);
+  for (let i = scanStart; i < rows.length; i++) {
+    const dt = rows[i]!.timestampUtc - rows[i - 1]!.timestampUtc;
+    if (dt > Math.max(gran * 3, 7200) && dt < 24 * 3600) {
+      hasInteriorHole = true;
+      break;
+    }
+  }
+
+  if (
+    !needsInitialWindowRepair &&
+    !hasInteriorHole &&
+    lastTs >= currentBucket &&
+    Date.now() - lastSync < TAIL_SYNC_MIN_MS
+  ) {
     return rows;
   }
 
   lastTailSyncByTf.set(tf, Date.now());
   const gapBars = lastTs > 0 ? Math.ceil((currentBucket - lastTs) / gran) : 10;
-  const fetchCount = Math.min(40, Math.max(4, gapBars + 3));
+  const fetchCount =
+    needsInitialWindowRepair || hasInteriorHole
+      ? Math.min(500, Math.max(limit, 300))
+      : Math.min(40, Math.max(4, gapBars + 3));
 
   try {
     const fresh = await Promise.race([
       deriv.fetchCandles("frxXAUUSD", gran, fetchCount, "latest"),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("deriv tail timeout")), 3_500)
+        setTimeout(() => reject(new Error("deriv tail timeout")), 6_000)
       ),
     ]);
     if (!Array.isArray(fresh) || fresh.length === 0) return rows;
+    if (needsInitialWindowRepair) initialWindowRepairedByTf.add(tf);
 
     const mergedByTs = new Map<number, StoredCandleRow>();
     for (const r of rows) mergedByTs.set(r.timestampUtc, r);
@@ -69,18 +110,27 @@ async function overlayLiveDerivTail(
     const dbUpserts: StoredCandleRow[] = [];
 
     for (const c of fresh) {
-      const row: StoredCandleRow = {
-        symbol: "XAUUSD",
-        timeframe: tf,
-        timestampUtc: c.epoch,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-        volume: 0,
-        source: "deriv-cfd",
-      };
-      mergedByTs.set(c.epoch, row);
+      const alignedEpoch = Math.floor(c.epoch / gran) * gran;
+      const existing = mergedByTs.get(alignedEpoch);
+      const row: StoredCandleRow = existing && existing.source === "deriv-cfd"
+        ? {
+            ...existing,
+            high: Math.max(existing.high, c.high),
+            low: Math.min(existing.low, c.low),
+            close: c.close,
+          }
+        : {
+            symbol: "XAUUSD",
+            timeframe: tf,
+            timestampUtc: alignedEpoch,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: 0,
+            source: "deriv-cfd",
+          };
+      mergedByTs.set(alignedEpoch, row);
       dbUpserts.push(row);
     }
 
@@ -141,13 +191,19 @@ const marketRoutes: FastifyPluginAsync<{ client: FinancialClient }> = async (fas
       const limit = Math.max(1, Math.min(Number(request.query.limit) || 300, 1000)); // capped at 1000 for high performance
       const to = request.query.to ? Number(request.query.to) : undefined;
 
+      await ensureUnalignedPurgedOnce();
       const key = `${tf}|${limit}|${to ?? "latest"}`;
       const now = Date.now();
       const hit = candleCache.get(key);
       if (hit && now - hit.at < CANDLE_CACHE_TTL_MS) {
         return hit.payload;
       }
+      const gran = TF_GRANULARITY[tf];
       const payload = await getCandles(tf as Timeframe, limit, to, { db: candleDbPort });
+      if (gran && payload.data.length > 0) {
+        payload.data = payload.data.filter((c) => c.timestampUtc % gran === 0);
+        payload.count = payload.data.length;
+      }
       if (to === undefined && payload.status === "ok") {
         const synced = await overlayLiveDerivTail(tf, limit, payload.data);
         payload.data = synced;

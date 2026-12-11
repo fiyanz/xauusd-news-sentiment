@@ -53,6 +53,49 @@ type DerivHistoryMessage = {
   };
 };
 
+export function normalizeDerivCandles(
+  candles: Array<{ epoch?: number; open?: number; high?: number; low?: number; close?: number }>,
+  granularitySec: number
+): DerivCandle[] {
+  const byBucket = new Map<number, DerivCandle>();
+  for (const row of candles) {
+    const epochNum = Number(row.epoch);
+    const openNum = Number(row.open);
+    const highNum = Number(row.high);
+    const lowNum = Number(row.low);
+    const closeNum = Number(row.close);
+    if (
+      !Number.isFinite(epochNum) ||
+      !Number.isFinite(openNum) ||
+      !Number.isFinite(highNum) ||
+      !Number.isFinite(lowNum) ||
+      !Number.isFinite(closeNum)
+    ) {
+      continue;
+    }
+    // Deriv sering mengembalikan epoch = waktu tick terakhir untuk bar yang
+    // masih terbuka (mis. 20:06 alih-alih 20:00). Snap ke batas bucket agar
+    // tidak menyisipkan bar phantom berjarak 1 menit ke chart & DB.
+    const bucketEpoch =
+      granularitySec > 0 ? Math.floor(epochNum / granularitySec) * granularitySec : epochNum;
+    const existing = byBucket.get(bucketEpoch);
+    if (!existing) {
+      byBucket.set(bucketEpoch, {
+        epoch: bucketEpoch,
+        open: openNum,
+        high: highNum,
+        low: lowNum,
+        close: closeNum,
+      });
+    } else {
+      existing.high = Math.max(existing.high, highNum);
+      existing.low = Math.min(existing.low, lowNum);
+      existing.close = closeNum;
+    }
+  }
+  return Array.from(byBucket.values()).sort((a, b) => a.epoch - b.epoch);
+}
+
 const DEFAULT_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -163,26 +206,7 @@ export class DerivClient {
     const candles = response.candles ?? response.history?.candles;
     if (!Array.isArray(candles)) throw new Error("Deriv tidak mengembalikan candles");
 
-    return candles.flatMap((row) => {
-      if (
-        row.epoch === undefined ||
-        row.open === undefined ||
-        row.high === undefined ||
-        row.low === undefined ||
-        row.close === undefined
-      ) {
-        return [];
-      }
-      return [
-        {
-          epoch: row.epoch,
-          open: row.open,
-          high: row.high,
-          low: row.low,
-          close: row.close,
-        },
-      ];
-    });
+    return normalizeDerivCandles(candles, granularitySec);
   }
 
   close(): void {

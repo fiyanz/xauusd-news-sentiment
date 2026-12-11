@@ -1,6 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mapCalendarForecastEventCode } from "@repo/types";
 import { apiBaseUrl } from "../src/lib/paths";
 import { POST as predictNewsPost } from "../src/app/api/market/predict-news/route";
+
+describe("mapCalendarForecastEventCode", () => {
+  it("memetakan hanya CPI m/m ke cpi dan menolak Core CPI / y/y", () => {
+    expect(mapCalendarForecastEventCode("CPI", "CPI m/m & y/y")).toBe("cpi");
+    expect(mapCalendarForecastEventCode("CPI", "CPI m/m")).toBe("cpi");
+    expect(mapCalendarForecastEventCode("CPI", "Core CPI m/m")).toBe("");
+    expect(mapCalendarForecastEventCode("CPI", "Core CPI y/y")).toBe("");
+    expect(mapCalendarForecastEventCode("CPI", "CPI y/y")).toBe("");
+    expect(mapCalendarForecastEventCode("NFP", "Non-Farm Employment Change (NFP)")).toBe("nfp");
+    expect(mapCalendarForecastEventCode("PCE", "Core PCE Price Index")).toBe("pce");
+    expect(mapCalendarForecastEventCode("FOMC", "FOMC Statement & Rate Decision")).toBe("fomc");
+  });
+});
 
 describe("apiBaseUrl", () => {
   const origInternal = process.env.API_INTERNAL_URL;

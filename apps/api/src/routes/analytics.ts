@@ -91,7 +91,7 @@ const analyticsRoutes: FastifyPluginAsync<{
   fastify.get("/api/v1/analytics/macro-sentiment/latest", async () => {
     const resolved = await resolveDbFirstOrPeer(
       () => queryLatestModelEvaluationFromDb("latest_prediction"),
-      () => sentimentPeer.getPrediction({ timeoutMs: 5000 })
+      () => sentimentPeer.getPrediction({ timeoutMs: 20_000 })
     );
     if (resolved) {
       return {
@@ -123,7 +123,7 @@ const analyticsRoutes: FastifyPluginAsync<{
   fastify.get("/api/v1/analytics/significance", async () => {
     const resolved = await resolveDbFirstOrPeer(
       () => queryLatestModelEvaluationFromDb("significance"),
-      () => sentimentPeer.getSignificance({ timeoutMs: 5000 })
+      () => sentimentPeer.getSignificance({ timeoutMs: 12_000 })
     );
     if (resolved) {
       return {
@@ -145,7 +145,7 @@ const analyticsRoutes: FastifyPluginAsync<{
   fastify.get("/api/v1/analytics/event-forecasts", async () => {
     const resolved = await resolveDbFirstOrPeer(
       () => queryLatestEventForecastsFromDb(),
-      () => sentimentPeer.getEventForecasts({ timeoutMs: 5000 })
+      () => sentimentPeer.getEventForecasts({ timeoutMs: 12_000 })
     );
     if (resolved) {
       return {
@@ -198,7 +198,7 @@ const analyticsRoutes: FastifyPluginAsync<{
     "/api/v1/analytics/event-forecasts/:eventCode",
     async (request, reply) => {
       const res = await sentimentPeer.getEventForecastByCode(request.params.eventCode, {
-        timeoutMs: 5000,
+        timeoutMs: 12_000,
       });
       if (res.ok) {
         return {
@@ -241,7 +241,7 @@ const analyticsRoutes: FastifyPluginAsync<{
   fastify.get("/api/v1/analytics/event-evaluation", async () => {
     const resolved = await resolveDbFirstOrPeer(
       () => queryLatestModelEvaluationFromDb("event_walk_forward"),
-      () => sentimentPeer.getEventEvaluation({ timeoutMs: 5000 })
+      () => sentimentPeer.getEventEvaluation({ timeoutMs: 12_000 })
     );
     if (resolved) {
       return {

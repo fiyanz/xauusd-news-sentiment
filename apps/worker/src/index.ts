@@ -16,6 +16,7 @@ import {
   db,
   sql,
   createDrizzleCandleReader,
+  purgeUnalignedCandlesFromDb,
   queryEconomicCalendarFromDb,
   eventTypes,
   economicReleases,
@@ -130,15 +131,38 @@ async function syncOpenTrades(): Promise<{ synced: boolean }> {
   return { synced: true };
 }
 
+let purgedUnalignedCandlesOnce = false;
+let repairedRecentHistoryOnce = false;
+
 async function syncDerivCandles(): Promise<{ filled: number; skipped: boolean }> {
   if (!DERIV_APP_ID) {
     console.warn("[Worker] DERIV_APP_ID kosong — candle Deriv dilewati.");
     return { filled: 0, skipped: true };
   }
 
+  let purgedCount = 0;
+  if (!purgedUnalignedCandlesOnce) {
+    purgedUnalignedCandlesOnce = true;
+    try {
+      purgedCount = await purgeUnalignedCandlesFromDb("XAUUSD");
+      console.log(`[Worker] Bersihkan ${purgedCount} baris candle unaligned dari price_candles.`);
+    } catch (err) {
+      purgedUnalignedCandlesOnce = false;
+      console.warn(
+        `[Worker] Gagal membersihkan candle unaligned: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  const shouldRepairWindow = !repairedRecentHistoryOnce || purgedCount > 0;
   const deriv = new DerivClient({ appId: DERIV_APP_ID, symbol: DERIV_SYMBOL });
   try {
-    const results = await healAllCandleGaps(deriv, DERIV_SYMBOL);
+    const results = await healAllCandleGaps(deriv, DERIV_SYMBOL, {
+      repairRecentCount: shouldRepairWindow ? 1000 : 3,
+    });
+    if (shouldRepairWindow && results.length > 0) {
+      repairedRecentHistoryOnce = true;
+    }
     const filled = results.reduce((sum, r) => sum + (r.filled ?? 0), 0);
     return { filled, skipped: false };
   } finally {
@@ -191,16 +215,7 @@ async function persistEventStudy(
         surpriseVal: r.surprise.surpriseVal,
         zScore: r.surprise.zScore,
       })
-      .onConflictDoUpdate({
-        target: economicReleases.id,
-        set: {
-          actual: r.release.actual,
-          forecast: r.release.forecast,
-          previous: r.release.previous,
-          surpriseVal: r.surprise.surpriseVal,
-          zScore: r.surprise.zScore,
-        },
-      });
+      .onConflictDoNothing();
     releases++;
     if (r.reactions.length > 0) {
       const rows = r.reactions.map((x) => ({
@@ -236,16 +251,23 @@ async function persistEventStudy(
   return { releases, reactions };
 }
 
+const STATELESS_DB_ONLY = process.env.WORKER_STATELESS_DB_ONLY === "true";
+
 const orchestrator = createWorkerOrchestrator({
   syncDerivCandles,
   fetchEconomicCalendar: () => client.fetchEconomicCalendar(),
   fetchLatestCOTReport: () => client.fetchLatestCOTReport(),
   refreshCalendarOnService: async () => {
-    const res = await sentimentPeer.refreshCalendar({ forceRefresh: true, timeoutMs: 30_000 });
+    const res = await sentimentPeer.refreshCalendar({
+      forceRefresh: true,
+      stateless: STATELESS_DB_ONLY,
+      timeoutMs: STATELESS_DB_ONLY ? 90_000 : 30_000,
+    });
     return res.ok;
   },
   syncSentimentPipeline: () =>
     runSentimentSyncAndWait(sentimentPeer, {
+      stateless: STATELESS_DB_ONLY,
       pollIntervalMs: SYNC_POLL_INTERVAL_MS,
       timeoutMs: SYNC_TIMEOUT_MS,
     }),
@@ -269,7 +291,7 @@ const orchestrator = createWorkerOrchestrator({
   logCollectionRun,
   writeHeartbeat,
   syncOpenTrades,
-  statelessDbOnly: process.env.WORKER_STATELESS_DB_ONLY === "true",
+  statelessDbOnly: STATELESS_DB_ONLY,
 });
 
 let isJobRunning = false;

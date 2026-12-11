@@ -162,7 +162,9 @@ EVENT_SERIES: dict[str, str] = {
 EVENT_PARAMS: dict[str, dict] = {
     "Non-Farm Employment Change (NFP)": {"unit": "M", "std_dev": 0.055},
     "CPI m/m & y/y": {"unit": "%", "std_dev": 0.15},
+    "CPI y/y": {"unit": "%", "std_dev": 0.20},
     "Core CPI m/m": {"unit": "%", "std_dev": 0.10},
+    "Core CPI y/y": {"unit": "%", "std_dev": 0.15},
     "Core PCE Price Index": {"unit": "%", "std_dev": 0.12},
     "FOMC Statement & Rate Decision": {"unit": "%", "std_dev": 0.25},
     "PPI Final Demand m/m": {"unit": "%", "std_dev": 0.25},
@@ -517,6 +519,14 @@ def _mom_pct(values: dict, year: int, month: int) -> float | None:
     return (cur / prev - 1.0) * 100.0
 
 
+def _yoy_pct(values: dict, year: int, month: int) -> float | None:
+    cur = values.get((year, month))
+    prev = values.get((year - 1, month))
+    if cur is None or prev is None or prev == 0:
+        return None
+    return (cur / prev - 1.0) * 100.0
+
+
 def _fomc_value_for_meeting(
     values: dict,
     meeting_ts: pd.Timestamp,
@@ -527,10 +537,11 @@ def _fomc_value_for_meeting(
         return None
     # FRED mencatat tingkat target baru mulai tanggal efektif T+1 setelah keputusan jam 14:00 ET.
     cutoff = pd.Timestamp(meeting_ts.tz_localize(None) if meeting_ts.tzinfo else meeting_ts).normalize() + pd.Timedelta(days=1)
-    keys = [k for k in values if k <= cutoff]
-    if not keys:
+    # Jangan pernah mengambil observasi sebelum cutoff (< T+1), karena itu rate pra-rapat.
+    post_keys = [k for k in values if cutoff <= k <= cutoff + pd.Timedelta(days=7)]
+    if not post_keys:
         return None
-    return values[max(keys)]
+    return values[min(post_keys)]
 
 
 def _shift_ym(year: int, month: int, delta_months: int) -> tuple[int, int]:
@@ -730,42 +741,74 @@ def _append_additional_macro_events(
     return work.sort_values("timestamp").reset_index(drop=True)
 
 
+def _load_base_calendar_frame(raw_path: str | None) -> pd.DataFrame:
+    """Muat jadwal awal kalender dari CSV lokal atau fallback ke Cloud DB jika stateless."""
+    if raw_path and os.path.exists(raw_path):
+        print(f"[Calendar] Loading calendar from {raw_path}...")
+        df = pd.read_csv(raw_path)
+    else:
+        db_df = None
+        try:
+            from src.db import is_db_configured, load_economic_calendar_df
+
+            if is_db_configured():
+                db_df = load_economic_calendar_df()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Calendar] Peringatan load_economic_calendar_df: {exc}")
+        if db_df is not None and not db_df.empty:
+            print(f"[Calendar] Loading base calendar from Cloud DB ({len(db_df)} rows)...")
+            df = db_df.copy()
+        elif not raw_path:
+            raise ValueError(
+                "raw_path kosong & Cloud DB tidak punya kalender: set 'data.calendar_file_raw' atau seed DB terlebih dahulu."
+            )
+        else:
+            raise FileNotFoundError(f"Calendar source CSV not found: {raw_path}")
+
+    for src, dst in (("timestamp_utc", "timestamp"), ("event_name", "name")):
+        if src in df.columns and dst not in df.columns:
+            df = df.rename(columns={src: dst})
+    if "timestamp" not in df.columns or "name" not in df.columns:
+        raise ValueError(
+            f"Kolom wajib tidak ada di {raw_path or 'database'}: perlu 'timestamp'/'timestamp_utc' "
+            "dan 'name'/'event_name'."
+        )
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    rename_preserve = {
+        "actual": "_base_actual",
+        "previous": "_base_previous",
+        "source": "_base_source",
+        "is_simulated": "_base_is_simulated",
+    }
+    for src, dst in rename_preserve.items():
+        if src in df.columns and dst not in df.columns:
+            df[dst] = df[src]
+    base_cols = ["timestamp", "currency", "name", "impact"]
+    for opt_col in (
+        "forecast",
+        "forecast_source",
+        "_base_actual",
+        "_base_previous",
+        "_base_source",
+        "_base_is_simulated",
+    ):
+        if opt_col in df.columns:
+            base_cols.append(opt_col)
+    return df[base_cols].sort_values("timestamp").reset_index(drop=True)
+
+
 def enrich_economic_calendar(
     raw_path: str | None = None,
-    output_path: str = "data/raw/calendar/economic_calendar_enriched.csv",
+    output_path: str | None = "data/raw/calendar/economic_calendar_enriched.csv",
     start_year: int | None = None,
     end_year: int | None = None,
     seed: int | None = None,  # unused; dipertahankan untuk kompatibilitas tanda tangan lama
     force_refresh: bool = False,
 ) -> pd.DataFrame:
     """Perkaya kalender ekonomi memakai jadwal resmi Fed/BEA/FairEconomy + aktual nyata BLS/FRED."""
-    if not raw_path:
-        raise ValueError(
-            "raw_path kosong: set 'data.calendar_file_raw' di config.yaml "
-            "atau env EXTERNAL_DATA_DIR."
-        )
-    if not os.path.exists(raw_path):
-        raise FileNotFoundError(f"Calendar source CSV not found: {raw_path}")
-
-    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-
-    print(f"[Calendar] Loading calendar from {raw_path}...")
-    df = pd.read_csv(raw_path)
-    for src, dst in (("timestamp_utc", "timestamp"), ("event_name", "name")):
-        if src in df.columns and dst not in df.columns:
-            df = df.rename(columns={src: dst})
-    if "timestamp" not in df.columns or "name" not in df.columns:
-        raise ValueError(
-            f"Kolom wajib tidak ada di {raw_path}: perlu 'timestamp'/'timestamp_utc' "
-            "dan 'name'/'event_name'."
-        )
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
-    base_cols = ["timestamp", "currency", "name", "impact"]
-    if "forecast" in df.columns:
-        base_cols.append("forecast")
-    if "forecast_source" in df.columns:
-        base_cols.append("forecast_source")
-    df = df[base_cols].sort_values("timestamp").reset_index(drop=True)
+    df = _load_base_calendar_frame(raw_path)
+    if output_path:
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
 
     now_utc = pd.Timestamp.now(tz="UTC")
     sched_ttl = 0.0 if force_refresh else 12.0
@@ -892,6 +935,22 @@ def enrich_economic_calendar(
             else:
                 source = str(official_src) if official_src else "simulated"
 
+        elif name == "CPI y/y":
+            cmap = cpi_bls
+            actual = _yoy_pct(cmap, data_year, data_month)
+            if actual is not None:
+                previous = _yoy_pct(cmap, prev_year, prev_month)
+                source = "bls_api_v2:CUSR0000SA0"
+            else:
+                source = str(official_src) if official_src else "simulated"
+        elif name == "Core CPI y/y":
+            cmap = core_cpi_fred or core_cpi_bls
+            actual = _yoy_pct(cmap, data_year, data_month)
+            if actual is not None:
+                previous = _yoy_pct(cmap, prev_year, prev_month)
+                source = "fred_csv:CPILFESL" if core_cpi_fred else "bls_api_v2:CUSR0000SA0L1E"
+            else:
+                source = str(official_src) if official_src else "simulated"
         elif name == FOMC_EVENT_NAME or "Federal Funds" in name:
             upper = _fomc_value_for_meeting(taru, ts, now_utc)
             lower = _fomc_value_for_meeting(tarl, ts, now_utc)
@@ -918,6 +977,24 @@ def enrich_economic_calendar(
         forecast_source = "faireconomy_ff" if forecast is not None else "unavailable"
 
         is_official_future = bool(official_src) and actual is None
+
+        # Jaga data historis nyata dari base DB bila sumber eksternal sementara throttle/kosong.
+        base_act = row.get("_base_actual")
+        base_prev = row.get("_base_previous")
+        base_src = row.get("_base_source")
+        base_sim = row.get("_base_is_simulated")
+        if (
+            actual is None
+            and not is_future_event
+            and not is_official_future
+            and pd.notna(base_act)
+            and not bool(base_sim)
+            and str(base_src or "").strip().lower() not in ("", "simulated", "unavailable")
+        ):
+            actual = round(float(base_act), 4)
+            if previous is None and pd.notna(base_prev):
+                previous = round(float(base_prev), 4)
+            source = str(base_src)
 
         if actual is None and not is_official_future:
             # Baris placeholder tanpa rilis resmi maupun actual -> wajib murni null
@@ -970,7 +1047,8 @@ def enrich_economic_calendar(
         )
 
     df_enriched = pd.DataFrame(enriched_records)
-    df_enriched.to_csv(output_path, index=False)
+    if output_path:
+        df_enriched.to_csv(output_path, index=False)
     try:
         from src.db import upsert_economic_calendar_df
 

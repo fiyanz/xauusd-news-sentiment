@@ -2310,10 +2310,10 @@ def _load_stage2_models_from_ckpt(
 
 
 def infer_events_from_checkpoints(
-    calendar_path: str | Path = "data/raw/calendar/economic_calendar_enriched.csv",
-    macro_path: str | Path = "data/raw/macro/macro_context.csv",
-    price_path: str | Path = "data/raw/price/xauusd_h1_complete.csv",
-    news_path: str | Path = "data/processed/news_corpus.jsonl",
+    calendar_path: str | Path | None = "data/raw/calendar/economic_calendar_enriched.csv",
+    macro_path: str | Path | None = "data/raw/macro/macro_context.csv",
+    price_path: str | Path | None = "data/raw/price/xauusd_h1_complete.csv",
+    news_path: str | Path | None = "data/processed/news_corpus.jsonl",
     macro_ckpt_path: str | Path = DEFAULT_DL_MACRO_CKPT,
     xau_ckpt_path: str | Path = DEFAULT_DL_XAU_CKPT,
     forecasts_path: str | Path = DEFAULT_FORECASTS_PATH,
@@ -2321,6 +2321,7 @@ def infer_events_from_checkpoints(
     scoreboard_path: str | Path = DEFAULT_SCOREBOARD_PATH,
     archive_dir: str | Path = DEFAULT_ARCHIVE_DIR,
     now_utc: datetime | None = None,
+    write_files: bool = True,
 ) -> dict[str, Any]:
     """Inferensi cepat dari checkpoint .pt tersimpan tanpa melatih ulang Walk-Forward CV."""
     from src.models.mlflow_registry import resolve_model_artifact_path
@@ -2336,6 +2337,11 @@ def infer_events_from_checkpoints(
         else Path(xau_ckpt_path)
     )
     if not macro_p.exists() or not xau_p.exists():
+        if not write_files or os.environ.get("STATELESS_DB_FIRST", "").strip().lower() in ("1", "true", "yes", "on"):
+            return {
+                "status": "unavailable",
+                "reason": f"Checkpoint DL belum ditemukan ({macro_p}, {xau_p}).",
+            }
         return train_and_forecast_events_dl(
             calendar_path=calendar_path,
             macro_path=macro_path,
@@ -2357,6 +2363,11 @@ def infer_events_from_checkpoints(
         if any(code not in macro_models_ckpt for code in EVENT_CODE_META):
             raise KeyError("Checkpoint macro tidak lengkap untuk semua event.")
     except Exception as exc:  # noqa: BLE001
+        if not write_files or os.environ.get("STATELESS_DB_FIRST", "").strip().lower() in ("1", "true", "yes", "on"):
+            return {
+                "status": "unavailable",
+                "reason": f"Checkpoint DL gagal dimuat pada mode stateless: {type(exc).__name__}: {exc}",
+            }
         print(f"[DLForecaster] Checkpoint tidak bisa dimuat ({exc}); fallback train penuh...")
         return train_and_forecast_events_dl(
             calendar_path=calendar_path,
@@ -2466,13 +2477,6 @@ def infer_events_from_checkpoints(
         )
 
     forecasts_out.sort(key=lambda d: str(d["release_timestamp_utc"]))
-    scoreboard = build_scoreboard_from_archive(
-        Path(scoreboard_path),
-        panel=panel,
-        previous_upcoming=forecasts_out,
-        oos_recent_records=None,
-        now_utc=now_utc,
-    )
     archive_summary = sync_forecast_archive(
         archive_dir=archive_dir,
         panel=panel,
@@ -2480,7 +2484,18 @@ def infer_events_from_checkpoints(
         full_macro_oos=[],
         full_xau_oos=[],
         now_utc=now_utc,
+        write_files=write_files,
     )
+    if write_files:
+        scoreboard = build_scoreboard_from_archive(
+            Path(scoreboard_path),
+            panel=panel,
+            previous_upcoming=forecasts_out,
+            oos_recent_records=None,
+            now_utc=now_utc,
+        )
+    else:
+        scoreboard = {"pending": {}, "live_graded": [], "recent_oos_records": []}
 
     generated_at = _now_utc_iso()
     forecasts_payload = {
@@ -2493,34 +2508,46 @@ def infer_events_from_checkpoints(
         "scoreboard": scoreboard,
         "archive": archive_summary,
     }
-    Path(forecasts_path).parent.mkdir(parents=True, exist_ok=True)
-    with open(forecasts_path, "w", encoding="utf-8") as f:
-        json.dump(forecasts_payload, f, indent=2)
+    if write_files:
+        Path(forecasts_path).parent.mkdir(parents=True, exist_ok=True)
+        with open(forecasts_path, "w", encoding="utf-8") as f:
+            json.dump(forecasts_payload, f, indent=2)
     _persist_forecasts_to_db(forecasts_payload, mode_label="fast")
 
     return forecasts_payload
 
 
 def refresh_upcoming_event_forecasts(
-    calendar_path: str | Path = "data/raw/calendar/economic_calendar_enriched.csv",
-    macro_path: str | Path = "data/raw/macro/macro_context.csv",
-    price_path: str | Path = "data/raw/price/xauusd_h1_complete.csv",
-    news_path: str | Path = "data/processed/news_corpus.jsonl",
+    calendar_path: str | Path | None = "data/raw/calendar/economic_calendar_enriched.csv",
+    macro_path: str | Path | None = "data/raw/macro/macro_context.csv",
+    price_path: str | Path | None = "data/raw/price/xauusd_h1_complete.csv",
+    news_path: str | Path | None = "data/processed/news_corpus.jsonl",
     fast: bool = False,
+    write_files: bool | None = None,
 ) -> dict[str, Any]:
     """Cascade re-forecast pasca rilis kalender atau pembaruan makro/berita."""
-    runner = infer_events_from_checkpoints if fast else train_and_forecast_events_dl
-    return runner(
-        calendar_path=calendar_path,
-        macro_path=macro_path,
-        price_path=price_path,
-        news_path=news_path,
+    stateless = os.environ.get("STATELESS_DB_FIRST", "").strip().lower() in ("1", "true", "yes", "on")
+    eff_write = (not stateless) if write_files is None else bool(write_files)
+    if fast:
+        return infer_events_from_checkpoints(
+            calendar_path=None if stateless else calendar_path,
+            macro_path=None if stateless else macro_path,
+            price_path=None if stateless else price_path,
+            news_path=None if stateless else news_path,
+            write_files=eff_write,
+        )
+    return train_and_forecast_events_dl(
+        calendar_path=calendar_path or "data/raw/calendar/economic_calendar_enriched.csv",
+        macro_path=macro_path or "data/raw/macro/macro_context.csv",
+        price_path=price_path or "data/raw/price/xauusd_h1_complete.csv",
+        news_path=news_path or "data/processed/news_corpus.jsonl",
     )
 
 
 def refresh_event_forecasts_from_config(
     fast: bool = False,
     cfg: dict[str, Any] | None = None,
+    write_files: bool | None = None,
 ) -> dict[str, Any]:
     """Helper tunggal membaca path config.yaml lalu menjalankan refresh event forecaster."""
     if cfg is None:
@@ -2541,6 +2568,7 @@ def refresh_event_forecasts_from_config(
         price_path=price_file,
         news_path=corpus_file,
         fast=fast,
+        write_files=write_files,
     )
 
 

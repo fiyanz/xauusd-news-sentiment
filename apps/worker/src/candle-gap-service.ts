@@ -113,13 +113,14 @@ export function createGapDbPort(
 export async function healAllCandleGaps(
   deriv: DerivClient,
   symbol: string,
-  opts: { delayMs?: number } = {}
+  opts: { delayMs?: number; repairRecentCount?: number } = {}
 ): Promise<GapHealResult[]> {
   const dbPort = createGapDbPort();
   const derivPort: GapDerivPort = {
     fetchCandles: (s, g, c, e) => deriv.fetchCandles(s, g, c, e),
   };
   const results: GapHealResult[] = [];
+  const repairCount = Math.max(3, Math.min(opts.repairRecentCount ?? 3, 2000));
   for (const [tf, granularity] of DERIV_TIMEFRAMES) {
     try {
       // Bukti filter provenance: MAX yang dipakai healing hanya baris Deriv.
@@ -132,11 +133,10 @@ export async function healAllCandleGaps(
         { db: dbPort, deriv: derivPort },
         { delayMs: opts.delayMs ?? 1200 }
       );
-      // Selalu refresh 3 candle terakhir agar candle yang masih terbuka saat
-      // cycle sebelumnya ikut diperbarui menjadi OHLC final (mencegah candle
-      // terlihat terpotong di chart).
+      // Selalu refresh ekor (atau window besar saat startup repair) untuk menambal
+      // lubang interior akibat downtime/penghapusan bar unaligned & menutup bar terbuka.
       try {
-        const tail = await deriv.fetchCandles(symbol, granularity, 3, "latest");
+        const tail = await deriv.fetchCandles(symbol, granularity, repairCount, "latest");
         if (tail.length > 0) {
           await dbPort.upsertCandles(
             tail.map((c) => ({
@@ -151,6 +151,9 @@ export async function healAllCandleGaps(
               source: "deriv-cfd" as const,
             }))
           );
+          if (repairCount > 10) {
+            res.filled = Math.max(res.filled, tail.length);
+          }
         }
       } catch {
         // Refresh ekor bersifat best-effort; gap-healing utama sudah tercatat.

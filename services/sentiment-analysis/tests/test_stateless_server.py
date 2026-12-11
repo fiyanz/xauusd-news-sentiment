@@ -189,3 +189,195 @@ def test_prediction_endpoint_computes_live_from_db_when_snapshot_and_file_missin
         assert body["current_price"] == 2682.5
         assert candle_limits == [60]
         assert macro_limits == [5]
+
+
+def test_predict_news_returns_structured_503_when_inference_raises(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("DB_AUTO_BOOTSTRAP", "false")
+    monkeypatch.setenv("ENABLE_NEWS_WATCHER", "false")
+    monkeypatch.setenv("MLFLOW_AUTO_SYNC", "false")
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("simulasi model rusak")
+
+    monkeypatch.setattr("src.models.predict.predict_news_with_existing_model", boom)
+
+    with TestClient(serve_mod.app) as client:
+        res = client.post("/predict/news", json={"title": "Fed signals pause"})
+        assert res.status_code == 503
+        body = res.json()
+        assert body["status"] == "unavailable"
+        assert "RuntimeError: simulasi model rusak" in body["reason"]
+
+
+def test_stateless_sync_and_calendar_refresh_endpoints(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("STATELESS_DB_FIRST", "true")
+    monkeypatch.setenv("ENABLE_HEAVY_PIPELINE_SYNC", "false")
+    monkeypatch.setenv("DB_AUTO_BOOTSTRAP", "false")
+    monkeypatch.setenv("ENABLE_NEWS_WATCHER", "false")
+    monkeypatch.setenv("MLFLOW_AUTO_SYNC", "false")
+    monkeypatch.delenv("PIPELINE_SYNC_TOKEN", raising=False)
+
+    cal_calls: list[dict] = []
+    sync_calls: list[dict] = []
+
+    monkeypatch.setattr(
+        "src.pipeline.stateless_sync.refresh_calendar_stateless",
+        lambda **kw: cal_calls.append(kw) or {"status": "ok", "mode": "stateless_db", "total_events": 12},
+    )
+    monkeypatch.setattr(
+        "src.pipeline.stateless_sync.run_stateless_db_sync",
+        lambda **kw: sync_calls.append(kw) or {"status": "success"},
+    )
+
+    with TestClient(serve_mod.app) as client:
+        cal_res = client.post("/stateless/calendar/refresh?force_refresh=true")
+        assert cal_res.status_code == 200
+        assert cal_res.json()["mode"] == "stateless_db"
+        assert cal_calls == [{"force_refresh": True, "pre_event_forecasts": True}]
+
+        sync_res = client.post("/stateless/sync")
+        assert sync_res.status_code == 202
+        assert sync_res.json()["status"] == "accepted"
+
+        status_res = client.get("/sync/status")
+        assert status_res.status_code == 200
+
+    assert sync_calls == [{"trigger_source": "worker_stateless"}]
+
+
+def test_calendar_load_base_falls_back_to_db_and_computes_yoy(monkeypatch: pytest.MonkeyPatch):
+    import pandas as pd
+    from src.acquire import calendar as cal_mod
+
+    assert cal_mod._yoy_pct({(2025, 11): 320.0, (2026, 11): 332.8}, 2026, 11) == pytest.approx(4.0)
+    monkeypatch.setattr("src.db.is_db_configured", lambda: True)
+    monkeypatch.setattr(
+        "src.db.load_economic_calendar_df",
+        lambda: pd.DataFrame(
+            [
+                {
+                    "timestamp_utc": "2026-12-10 13:30:00+00:00",
+                    "event_name": "CPI y/y",
+                    "currency": "USD",
+                    "impact": "HIGH",
+                    "forecast": 3.7,
+                }
+            ]
+        ),
+    )
+    df = cal_mod._load_base_calendar_frame(None)
+    assert len(df) == 1
+    assert df.iloc[0]["name"] == "CPI y/y"
+
+
+def test_fomc_value_for_meeting_requires_post_cutoff_observation():
+    import pandas as pd
+    from src.acquire import calendar as cal_mod
+
+    meeting = pd.Timestamp("2026-12-09 19:00:00+00:00")
+    now_utc = pd.Timestamp("2026-12-10 17:00:00+00:00")
+    pre_only = {pd.Timestamp("2026-12-09"): 4.0}
+    assert cal_mod._fomc_value_for_meeting(pre_only, meeting, now_utc) is None
+
+    with_t1 = {pd.Timestamp("2026-12-09"): 4.0, pd.Timestamp("2026-12-10"): 4.25}
+    assert cal_mod._fomc_value_for_meeting(with_t1, meeting, now_utc) == pytest.approx(4.25)
+
+
+def test_event_panel_prefer_db_source_does_not_raise_name_error(monkeypatch: pytest.MonkeyPatch):
+    from src.process import event_panel
+
+    monkeypatch.setattr("src.db.is_db_configured", lambda: True)
+    monkeypatch.setenv("STATELESS_DB_FIRST", "true")
+    assert event_panel._prefer_db_source(None) is True
+
+
+def test_fetch_bls_falls_back_to_stale_cache_on_rate_limit(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    from src.acquire import data_sources as ds
+
+    monkeypatch.setenv("STATELESS_DB_FIRST", "true")
+    monkeypatch.setattr(ds, "CACHE_DIR", tmp_path)
+    ds.write_cache(
+        ds.bls_cache_name("CES0000000001", 2025, 2026),
+        {"seriesid": "CES0000000001", "rows": [{"year": 2026, "month": 11, "value": 159209.0}]},
+    )
+
+    class RejectedResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"status": "REQUEST_NOT_SUCCEEDED", "message": ["daily threshold reached"]}
+
+    monkeypatch.setattr(ds.requests, "post", lambda *a, **kw: RejectedResp())
+    df, status = ds.fetch_bls_series("CES0000000001", 2025, 2026, cache_max_age_hours=0.0)
+    assert status == "ok"
+    assert len(df) == 1
+    assert df.iloc[0]["value"] == pytest.approx(159209.0)
+
+
+def test_sync_forecast_archive_stateless_grades_pending_live_row_in_db(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    import pandas as pd
+    from src.models import forecast_archive as fa
+
+    pending_row = {
+        "record_id": "live:cpi:2026-12-10",
+        "source": "live",
+        "status": "pending",
+        "event_code": "cpi",
+        "release_date": "2026-12-10",
+        "release_timestamp_utc": "2026-12-10T13:30:00+00:00",
+        "model_name": "PyTorch_LSTM",
+        "unit": "% m/m",
+        "previous_value": 0.3503,
+        "predicted_p10": 0.08,
+        "predicted_p50": 0.265,
+        "predicted_p90": 0.549,
+    }
+    captured: dict[str, list[dict]] = {}
+
+    monkeypatch.setattr("src.db.is_db_configured", lambda: True)
+    monkeypatch.setattr(
+        "src.db.load_archive_rows_from_db",
+        lambda dataset="macro", **_kw: [pending_row] if dataset == "macro" else [],
+    )
+    monkeypatch.setattr(
+        "src.db.sync_forecast_archive_to_db",
+        lambda m_rows, x_rows: captured.update({"macro": m_rows, "xau": x_rows}) or {"macro": len(m_rows), "xau": len(x_rows)},
+    )
+
+    panel = pd.DataFrame(
+        [
+            {
+                "event_code": "cpi",
+                "release_ts": pd.Timestamp("2026-12-10T13:30:00+00:00"),
+                "is_upcoming": False,
+                "target_value": -0.083,
+                "previous_value": 0.3503,
+                "target_class": None,
+                "xau_release_pips": None,
+                "xau_release_range_pips": None,
+            }
+        ]
+    )
+    isolated_dir = tmp_path / "archive_should_not_exist"
+    monkeypatch.setattr(fa, "DEFAULT_ARCHIVE_DIR", str(isolated_dir))
+
+    summary = fa.sync_forecast_archive(
+        archive_dir=str(isolated_dir),
+        panel=panel,
+        upcoming_forecasts=[],
+        full_macro_oos=[],
+        full_xau_oos=[],
+        write_files=False,
+    )
+
+    assert not isolated_dir.exists()
+    assert summary["macro_live_graded_rows"] == 1
+    graded = captured["macro"][0]
+    assert graded["status"] == "graded"
+    assert graded["actual_value"] == pytest.approx(-0.083)
+    assert graded["direction_hit"] is True

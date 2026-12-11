@@ -74,6 +74,10 @@ USER appuser
 # (< 1 detik) di server stateless tanpa download ulang saat request pertama.
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
 
+# Setelah pre-cache selesai, paksa mode offline HF Hub saat runtime agar tidak
+# memblokir ~100 detik untuk retry metadata ke huggingface.co.
+ENV HF_HUB_OFFLINE=1
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

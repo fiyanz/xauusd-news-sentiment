@@ -248,6 +248,21 @@ function formatSurprise(surprise: SurpriseResult): string {
   return `${sign}${surprise.surpriseVal.toFixed(2)} (${sign}${surprise.zScore.toFixed(2)}σ)`;
 }
 
+const PRIMARY_EVENT_NAMES: Record<string, string> = {
+  NFP: "NON-FARM EMPLOYMENT CHANGE (NFP)",
+  CPI: "CPI M/M & Y/Y",
+  PCE: "CORE PCE PRICE INDEX",
+  FOMC: "FOMC STATEMENT & RATE DECISION",
+};
+
+function releasePriority(code: string, event: EventStudyRelease): number {
+  let score = 0;
+  if (event.actual !== null) score += 4;
+  if (event.forecast !== null) score += 2;
+  if (event.eventName.trim().toUpperCase() === PRIMARY_EVENT_NAMES[code]) score += 1;
+  return score;
+}
+
 /**
  * Interface utama: event study satu kode event (mis. "NFP") atas rilis
  * terbaru kalender. Menyembunyikan pemilihan window candle (event+1j15m,
@@ -280,6 +295,22 @@ export async function runEventStudy(
     };
   }
 
+  // Filter keluar jadwal masa depan & pidato ("Speaks") agar slot studi tidak
+  // terbuang oleh kalender tahun berikutnya, lalu dedupe maks 1 rilis utama per hari.
+  const pastRaw = matched.filter(
+    (event) => event.dateUtc <= nowSec && !event.eventName.toUpperCase().includes("SPEAKS")
+  );
+  const pastByDay = new Map<string, EventStudyRelease>();
+  for (const event of pastRaw) {
+    const dayKey = formatDate(event.dateUtc);
+    const existing = pastByDay.get(dayKey);
+    if (!existing || releasePriority(code, event) > releasePriority(code, existing)) {
+      pastByDay.set(dayKey, event);
+    }
+  }
+  const pastDeduplicated = Array.from(pastByDay.values()).sort((a, b) => b.dateUtc - a.dateUtc);
+  const studyCandidates = pastDeduplicated.length > 0 ? pastDeduplicated : matched;
+
   // Surprise hanya dari stdDev NYATA per rilis (> 0). Tanpa stdDev valid ->
   // null (jujur), bukan angka pengganti 0.2 atau fallback diam-diam.
   function surpriseOf(event: EventStudyRelease): SurpriseResult | null {
@@ -294,7 +325,7 @@ export async function runEventStudy(
     return calculateSurprise(event.actual, event.forecast, event.previous, event.historicalStdDev);
   }
 
-  const latestWithActual = matched.find((event) => event.actual !== null) ?? null;
+  const latestWithActual = studyCandidates.find((event) => event.actual !== null) ?? matched.find((event) => event.actual !== null) ?? null;
   const surprise = latestWithActual ? surpriseOf(latestWithActual) : null;
 
   const historicalLogs: HistoricalEventLog[] = [];
@@ -303,7 +334,7 @@ export async function runEventStudy(
   let latestReactions: EventReaction[] = [];
   let simulatedCandleUsed = false;
 
-  for (const event of matched.slice(0, EVENT_STUDY_LOG_LIMIT)) {
+  for (const event of studyCandidates.slice(0, EVENT_STUDY_LOG_LIMIT)) {
     const isFuture = event.dateUtc > nowSec;
     const releaseId = `rel-${code}-${event.dateUtc}`;
     let reactions: EventReaction[] = [];

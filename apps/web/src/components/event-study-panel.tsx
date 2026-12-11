@@ -85,6 +85,17 @@ export default function EventStudyPanel({
   const bullPct = stats?.positiveReactionsPct ?? 50;
   const bearPct = stats?.negativeReactionsPct ?? 50;
 
+  const latestReleaseEpoch = (() => {
+    const rid = String(r15?.releaseId ?? r5?.releaseId ?? r60?.releaseId ?? "");
+    const sec = Number(rid.split("-").pop());
+    return Number.isFinite(sec) && sec > 1_000_000_000 ? sec : null;
+  })();
+  const latestReleaseLabel = latestReleaseEpoch
+    ? formatDateId(new Date(latestReleaseEpoch * 1000).toISOString().slice(0, 10))
+    : sortedLogs[0]?.date
+    ? formatDateId(sortedLogs[0].date)
+    : "Latest Release";
+
   return (
     <DockBody className="space-y-3">
       {/* Selector Event + Export CSV */}
@@ -161,7 +172,7 @@ export default function EventStudyPanel({
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.45fr)] gap-3">
         <BentoCard
           title="Reaction Windows"
-          aside={<span className="text-[11px] font-mono text-ui-ink-muted">Latest Release</span>}
+          aside={<span className="text-[11px] font-mono text-ui-ink-muted">{latestReleaseLabel}</span>}
         >
           <div className="space-y-4">
             {[

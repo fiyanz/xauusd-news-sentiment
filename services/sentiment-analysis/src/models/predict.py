@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -646,44 +648,73 @@ if __name__ == "__main__":
 
 
 DEFAULT_BUCKETED_FEATURES_PARQUET = "data/processed/bucketed_features.parquet"
+_LIVE_PRED_LOCK = threading.Lock()
+_LIVE_PRED_CACHE: tuple[float, dict] | None = None
+_LIVE_PRED_TTL_S = 60.0
 
 
 def compute_live_prediction_from_db(
     *,
     news_limit: int = 12,
     features_parquet: str | None = None,
+    force_refresh: bool = False,
 ) -> dict | None:
     """Bangun prediksi live dari berita + candle DB memakai champion_fair_model (mode stateless)."""
-    try:
-        from src.db import is_db_configured, load_news_articles_records
+    global _LIVE_PRED_CACHE
+    use_cache = (
+        not force_refresh
+        and features_parquet is None
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+    )
+    now_mono = time.monotonic()
+    if (
+        use_cache
+        and _LIVE_PRED_CACHE is not None
+        and (now_mono - _LIVE_PRED_CACHE[0]) < _LIVE_PRED_TTL_S
+    ):
+        return dict(_LIVE_PRED_CACHE[1])
 
-        if not is_db_configured():
-            return None
-        raw_articles = load_news_articles_records(limit=news_limit)
-        if not raw_articles:
-            return None
+    with _LIVE_PRED_LOCK:
+        now_mono = time.monotonic()
+        if (
+            use_cache
+            and _LIVE_PRED_CACHE is not None
+            and (now_mono - _LIVE_PRED_CACHE[0]) < _LIVE_PRED_TTL_S
+        ):
+            return dict(_LIVE_PRED_CACHE[1])
 
-        articles = [
-            {
-                "title": str(a.get("title") or ""),
-                "summary": str(a.get("summary") or ""),
-                "sentiment_score": a.get("overall_sentiment_score", a.get("sentiment_score")),
-            }
-            for a in raw_articles
-        ]
-        result = predict_news_with_existing_model(
-            articles,
-            features_parquet=features_parquet or DEFAULT_BUCKETED_FEATURES_PARQUET,
-            write_latest=False,
-        )
-        if result.get("status") not in ("ok", "success"):
+        try:
+            from src.db import is_db_configured, load_news_articles_records
+
+            if not is_db_configured():
+                return None
+            raw_articles = load_news_articles_records(limit=news_limit)
+            if not raw_articles:
+                return None
+
+            articles = [
+                {
+                    "title": str(a.get("title") or ""),
+                    "summary": str(a.get("summary") or ""),
+                    "sentiment_score": a.get("overall_sentiment_score", a.get("sentiment_score")),
+                }
+                for a in raw_articles
+            ]
+            result = predict_news_with_existing_model(
+                articles,
+                features_parquet=features_parquet or DEFAULT_BUCKETED_FEATURES_PARQUET,
+                write_latest=False,
+            )
+            if result.get("status") not in ("ok", "success"):
+                return None
+            if use_cache:
+                _LIVE_PRED_CACHE = (time.monotonic(), dict(result))
+            _persist_eval_safe(
+                "latest_prediction",
+                result,
+                model_engine=str(result.get("model_champion") or "champion_fair_model"),
+            )
+            return result
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Predict] Peringatan compute_live_prediction_from_db: {type(exc).__name__}: {exc}")
             return None
-        _persist_eval_safe(
-            "latest_prediction",
-            result,
-            model_engine=str(result.get("model_champion") or "champion_fair_model"),
-        )
-        return result
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Predict] Peringatan compute_live_prediction_from_db: {type(exc).__name__}: {exc}")
-        return None

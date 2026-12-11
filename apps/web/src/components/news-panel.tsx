@@ -170,7 +170,7 @@ export function NewsPanel({
       if (selectedTopic) qs.set("topic", selectedTopic);
       const res = await fetch(`/api/market/news?${qs.toString()}`, {
         cache: "no-store",
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(12_000),
       });
       const json = await res.json();
       if (res.ok && json.status === "ok") {

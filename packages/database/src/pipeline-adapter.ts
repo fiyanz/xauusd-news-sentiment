@@ -9,11 +9,12 @@
  * `candle-adapter.ts`.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { and, desc, eq, inArray, asc, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, asc, type SQL } from "drizzle-orm";
 import { db } from "./index.js";
 import {
   economicReleases,
   eventTypes,
+  eventForecastArchive,
   eventForecastRuns,
   macroDailyObservations,
   modelEvaluations,
@@ -145,9 +146,12 @@ export async function queryLatestEventForecastsFromDb(): Promise<DbEventForecast
     }
   }
 
-  const ordered = Array.from(latestByCode.values()).sort(
+  const allOrdered = Array.from(latestByCode.values()).sort(
     (a, b) => a.releaseTimestampUtc.getTime() - b.releaseTimestampUtc.getTime()
   );
+  const cutoffMs = Date.now() - 2 * 3600 * 1000;
+  const futureOrdered = allOrdered.filter((r) => r.releaseTimestampUtc.getTime() >= cutoffMs);
+  const ordered = futureOrdered.length > 0 ? futureOrdered : allOrdered;
   const forecasts = ordered.map((r) => r.payloadJson);
   const newest = ordered.reduce((acc, cur) =>
     cur.generatedAt.getTime() > acc.generatedAt.getTime() ? cur : acc
@@ -233,6 +237,122 @@ export async function queryPipelineRunsFromDb(limit: number = 20) {
       .orderBy(desc(pipelineRuns.startedAt))
       .limit(safeLimit)
   );
+}
+
+export interface CalendarArchiveForecastSummary {
+  eventCode: string;
+  releaseDate: string;
+  releaseTimestampUtc: number;
+  predictedP50: number | null;
+  predictedP10: number | null;
+  predictedP90: number | null;
+  fomcPredictedAction: string | null;
+  actualValue: number | null;
+  absError: number | null;
+  directionHit: boolean | null;
+  within80Interval: boolean | null;
+  status: string;
+  source: string;
+}
+
+export async function queryCalendarArchiveForecastsFromDb(
+  daysBack: number = 120
+): Promise<CalendarArchiveForecastSummary[]> {
+  const safeDays = clampPositiveInt(daysBack, 120, 730);
+  const cutoffDateStr = new Date(Date.now() - safeDays * 86_400_000).toISOString().slice(0, 10);
+
+  const [archiveRows, runRows] = await Promise.all([
+    withDbRetry(() =>
+      db
+        .select()
+        .from(eventForecastArchive)
+        .where(
+          and(
+            eq(eventForecastArchive.dataset, "macro"),
+            gte(eventForecastArchive.releaseDate, cutoffDateStr)
+          )
+        )
+        .orderBy(desc(eventForecastArchive.releaseDate))
+        .limit(200)
+    ),
+    withDbRetry(() =>
+      db
+        .select({
+          eventCode: eventForecastRuns.eventCode,
+          releaseDate: eventForecastRuns.releaseDate,
+          releaseTimestampUtc: eventForecastRuns.releaseTimestampUtc,
+          predictedP50: eventForecastRuns.predictedP50,
+          fomcPredictedAction: eventForecastRuns.fomcPredictedAction,
+          payloadJson: eventForecastRuns.payloadJson,
+        })
+        .from(eventForecastRuns)
+        .where(gte(eventForecastRuns.releaseDate, cutoffDateStr))
+        .orderBy(desc(eventForecastRuns.generatedAt))
+        .limit(120)
+    ),
+  ]);
+
+  const byKey = new Map<string, CalendarArchiveForecastSummary>();
+
+  for (const row of archiveRows) {
+    const code = row.eventCode.trim().toLowerCase();
+    const rec = row.recordJson ?? {};
+    const dateKey = row.releaseDate.slice(0, 10);
+    const key = `${code}:${dateKey}`;
+    const existing = byKey.get(key);
+    const isLive = row.source === "live" || row.source === "live_pre_release";
+    if (existing && !isLive) continue;
+
+    const tsSec = row.releaseTimestampUtc
+      ? Math.floor(row.releaseTimestampUtc.getTime() / 1000)
+      : Math.floor(new Date(`${dateKey}T13:30:00Z`).getTime() / 1000);
+    const p10Raw = typeof rec.predicted_p10 === "number" ? rec.predicted_p10 : null;
+    const p90Raw = typeof rec.predicted_p90 === "number" ? rec.predicted_p90 : null;
+    const fomcAction =
+      typeof rec.fomc_predicted_action === "string" ? rec.fomc_predicted_action : null;
+
+    byKey.set(key, {
+      eventCode: code,
+      releaseDate: dateKey,
+      releaseTimestampUtc: tsSec,
+      predictedP50: row.predictedP50 ?? null,
+      predictedP10: p10Raw,
+      predictedP90: p90Raw,
+      fomcPredictedAction: fomcAction,
+      actualValue: row.actualValue ?? null,
+      absError: row.absError ?? null,
+      directionHit: row.directionHit ?? null,
+      within80Interval: row.within80Interval ?? null,
+      status: row.status,
+      source: row.source,
+    });
+  }
+
+  // Tambah run pre-release terbaru bila tanggal belum ada di archive (mis. rilis hari ini/minggu ini)
+  for (const run of runRows) {
+    const code = run.eventCode.trim().toLowerCase();
+    const dateKey = run.releaseDate.slice(0, 10);
+    const key = `${code}:${dateKey}`;
+    if (byKey.has(key)) continue;
+    const p = (run.payloadJson ?? {}) as Record<string, unknown>;
+    byKey.set(key, {
+      eventCode: code,
+      releaseDate: dateKey,
+      releaseTimestampUtc: Math.floor(run.releaseTimestampUtc.getTime() / 1000),
+      predictedP50: run.predictedP50 ?? null,
+      predictedP10: typeof p.predicted_p10 === "number" ? p.predicted_p10 : null,
+      predictedP90: typeof p.predicted_p90 === "number" ? p.predicted_p90 : null,
+      fomcPredictedAction: run.fomcPredictedAction ?? null,
+      actualValue: null,
+      absError: null,
+      directionHit: null,
+      within80Interval: null,
+      status: "pre_release_snapshot",
+      source: "event_forecast_runs",
+    });
+  }
+
+  return Array.from(byKey.values());
 }
 
 export async function queryLatestModelEvaluationFromDb(

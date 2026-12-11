@@ -24,8 +24,19 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00:00")
 
 
+def _resolve_cache_dir() -> Path:
+    custom = (os.environ.get("SENTIMENT_CACHE_DIR") or "").strip()
+    if custom:
+        return Path(custom)
+    if CACHE_DIR != Path("data/cache"):
+        return CACHE_DIR
+    if os.environ.get("STATELESS_DB_FIRST", "").strip().lower() in ("1", "true", "yes", "on"):
+        return Path(os.environ.get("TMPDIR") or "/tmp") / "xauusd-cache"
+    return CACHE_DIR
+
+
 def _cache_path(name: str) -> Path:
-    return CACHE_DIR / name
+    return _resolve_cache_dir() / name
 
 
 def _read_json_cache(name: str, max_age_hours: float | None = None) -> object | None:
@@ -66,8 +77,8 @@ def _read_bls_cache(name: str, max_age_hours: float | None = None) -> dict | Non
 
 
 def write_cache(name: str, payload) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     path = _cache_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(payload, f)
     print(f"[DataSource] cached {path}")
@@ -150,6 +161,10 @@ def fetch_bls_series(
         write_cache(cache_name, {"seriesid": series_id, "rows": rows})
 
     if not rows:
+        fallback = _read_bls_cache(cache_name, max_age_hours=None)
+        if fallback is not None and fallback.get("rows"):
+            print(f"[DataSource] BLS {series_id}: fallback ke cache lama {cache_name} ({status})")
+            return _bls_to_frame(fallback, series_id), "ok"
         status = status if status != "ok" else "unavailable: empty response"
         return pd.DataFrame(columns=["year", "month", "value"]), status
 
@@ -193,6 +208,10 @@ def fetch_fred_series(
         )
     except Exception as exc:
         print(f"[DataSource] FRED {series_id} failed: {exc}")
+        fallback = _read_fred_cache(cache_name, max_age_hours=None)
+        if fallback is not None:
+            print(f"[DataSource] FRED {series_id}: fallback ke cache lama {cache_name}")
+            return _fred_to_frame(fallback, series_id), "ok"
         return pd.DataFrame(columns=["observation_date", "value"]), f"unavailable: {exc}"
 
     if df.empty or len(df.columns) < 2:

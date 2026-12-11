@@ -210,6 +210,32 @@ def _macro_direction_hit(
     return bool(np.sign(act_delta) == np.sign(pred_p50 - previous_val))
 
 
+def _seed_archive_from_db_if_needed(
+    archive_dir: str | Path,
+    dataset: str,
+    columns: list[str],
+    existing_by_id: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    if existing_by_id or str(archive_dir) != DEFAULT_ARCHIVE_DIR:
+        return existing_by_id
+    try:
+        from src.db import is_db_configured, load_archive_rows_from_db
+
+        if not is_db_configured():
+            return existing_by_id
+        db_rows = load_archive_rows_from_db(dataset=dataset)
+        if not db_rows:
+            return existing_by_id
+        merged: dict[str, dict[str, Any]] = {}
+        for row in db_rows:
+            rec_id = row.get("record_id")
+            if rec_id:
+                merged[str(rec_id)] = _sanitize_record(row, columns)
+        return merged
+    except Exception:  # noqa: BLE001
+        return existing_by_id
+
+
 def sync_forecast_archive(
     archive_dir: str | Path,
     panel: pd.DataFrame,
@@ -217,10 +243,12 @@ def sync_forecast_archive(
     full_macro_oos: list[dict[str, Any]],
     full_xau_oos: list[dict[str, Any]],
     now_utc: datetime | None = None,
+    write_files: bool = True,
 ) -> dict[str, Any]:
     """Sinkronkan seluruh pasangan Prediksi vs Aktual (OOS historis + Live) secara permanen."""
     base_dir = Path(archive_dir)
-    base_dir.mkdir(parents=True, exist_ok=True)
+    if write_files:
+        base_dir.mkdir(parents=True, exist_ok=True)
     now_iso = _now_utc_iso(now_utc)
 
     macro_jsonl_path = base_dir / "macro_pred_vs_actual.jsonl"
@@ -229,8 +257,10 @@ def sync_forecast_archive(
     xau_csv_path = base_dir / "xau_pred_vs_actual.csv"
     snapshots_path = base_dir / "live_forecast_snapshots.jsonl"
 
-    macro_by_id = _read_jsonl_by_id(macro_jsonl_path, MACRO_ARCHIVE_COLUMNS)
-    xau_by_id = _read_jsonl_by_id(xau_jsonl_path, XAU_ARCHIVE_COLUMNS)
+    macro_by_id = _read_jsonl_by_id(macro_jsonl_path, MACRO_ARCHIVE_COLUMNS) if write_files else {}
+    xau_by_id = _read_jsonl_by_id(xau_jsonl_path, XAU_ARCHIVE_COLUMNS) if write_files else {}
+    macro_by_id = _seed_archive_from_db_if_needed(archive_dir, "macro", MACRO_ARCHIVE_COLUMNS, macro_by_id)
+    xau_by_id = _seed_archive_from_db_if_needed(archive_dir, "xau", XAU_ARCHIVE_COLUMNS, xau_by_id)
 
     # 1. Upsert seluruh catatan OOS Walk-Forward historis (tanpa pemotongan)
     for rec in full_macro_oos:
@@ -536,17 +566,18 @@ def sync_forecast_archive(
             }
         )
 
-    if snapshots_to_append:
+    if write_files and snapshots_to_append:
         with open(snapshots_path, "a", encoding="utf-8") as f:
             for snap in snapshots_to_append:
                 f.write(json.dumps(snap, ensure_ascii=False) + "\n")
 
     macro_rows = _sort_records(list(macro_by_id.values()))
     xau_rows = _sort_records(list(xau_by_id.values()))
-    _write_jsonl(macro_jsonl_path, macro_rows)
-    _write_csv(macro_csv_path, macro_rows, MACRO_ARCHIVE_COLUMNS)
-    _write_jsonl(xau_jsonl_path, xau_rows)
-    _write_csv(xau_csv_path, xau_rows, XAU_ARCHIVE_COLUMNS)
+    if write_files:
+        _write_jsonl(macro_jsonl_path, macro_rows)
+        _write_csv(macro_csv_path, macro_rows, MACRO_ARCHIVE_COLUMNS)
+        _write_jsonl(xau_jsonl_path, xau_rows)
+        _write_csv(xau_csv_path, xau_rows, XAU_ARCHIVE_COLUMNS)
 
     try:
         from src.db import is_db_configured, sync_forecast_archive_to_db

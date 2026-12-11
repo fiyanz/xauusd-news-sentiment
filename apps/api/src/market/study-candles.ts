@@ -10,7 +10,7 @@ import type { OHLCV, Timeframe } from "@repo/types";
 type CandleRow = Awaited<ReturnType<CandleDbPort["queryCandles"]>>[number];
 
 let cached15mRows: { at: number; rows: CandleRow[] } | null = null;
-const STUDY_15M_CACHE_TTL_MS = 60_000;
+const STUDY_15M_CACHE_TTL_MS = 15_000;
 
 export function createPrefetchedStudyCandleDbPort(): CandleDbPort {
   const basePort = createDrizzleCandleReader("XAUUSD");
@@ -41,6 +41,9 @@ export function createPrefetchedStudyCandleDbPort(): CandleDbPort {
       if (all.length === 0) return [];
       const minTs = all[0]!.timestampUtc;
       if (toTimestampSec !== undefined && toTimestampSec < minTs) {
+        // Rilis lebih lama dari buffer 4000 bar 15m -> query langsung ke DB (15m historis atau 1h fallback).
+        const older15m = await basePort.queryCandles("15m", limit, toTimestampSec).catch(() => []);
+        if (older15m.length > 0) return older15m;
         return [];
       }
       const filtered =

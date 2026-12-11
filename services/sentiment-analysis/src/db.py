@@ -21,10 +21,11 @@ import hashlib
 import json
 import math
 import os
+import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlparse
@@ -103,26 +104,62 @@ def is_db_configured() -> bool:
     return bool(get_db_url())
 
 
+_thread_conn_local = threading.local()
+
+
+def _close_cached_conn() -> None:
+    conn = getattr(_thread_conn_local, "conn", None)
+    _thread_conn_local.conn = None
+    _thread_conn_local.url = None
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 @contextmanager
 def get_conn() -> Iterator["psycopg.Connection[Any]"]:
     url = get_db_url()
     if not url or psycopg is None:
         raise RuntimeError("PostgreSQL DATABASE_URL tidak tersedia atau psycopg belum terpasang.")
-    conn = psycopg.connect(url, autocommit=False, connect_timeout=10)
+
+    cache_allowed = not os.environ.get("PYTEST_CURRENT_TEST")
+    conn = getattr(_thread_conn_local, "conn", None) if cache_allowed else None
+    cached_url = getattr(_thread_conn_local, "url", None) if cache_allowed else None
+    if conn is not None and (cached_url != url or conn.closed):
+        _close_cached_conn()
+        conn = None
+
+    if conn is None:
+        conn = psycopg.connect(url, autocommit=False, connect_timeout=10)
+        if cache_allowed:
+            _thread_conn_local.conn = conn
+            _thread_conn_local.url = url
+
     try:
         yield conn
         conn.commit()
     except Exception:
         try:
-            conn.rollback()
-        except Exception:
+            if not conn.closed:
+                conn.rollback()
+        except Exception:  # noqa: BLE001
             pass
+        if cache_allowed:
+            _close_cached_conn()
+        else:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
         raise
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
+    else:
+        if not cache_allowed:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _run_with_retry(fn):
@@ -566,14 +603,48 @@ def upsert_economic_calendar_df(df: pd.DataFrame) -> dict[str, int]:
                 currency = EXCLUDED.currency,
                 impact = EXCLUDED.impact,
                 historical_std_dev = COALESCE(EXCLUDED.historical_std_dev, economic_releases.historical_std_dev),
-                source = COALESCE(EXCLUDED.source, economic_releases.source),
+                source = CASE
+                    WHEN EXCLUDED.source = 'simulated' AND economic_releases.is_simulated = FALSE
+                    THEN economic_releases.source
+                    ELSE COALESCE(EXCLUDED.source, economic_releases.source)
+                END,
                 forecast_source = COALESCE(EXCLUDED.forecast_source, economic_releases.forecast_source),
                 surprise_method = COALESCE(EXCLUDED.surprise_method, economic_releases.surprise_method),
-                is_simulated = EXCLUDED.is_simulated,
+                is_simulated = CASE
+                    WHEN EXCLUDED.is_simulated = TRUE AND economic_releases.is_simulated = FALSE
+                    THEN FALSE
+                    ELSE EXCLUDED.is_simulated
+                END,
                 updated_at = NOW()
             """.strip(),
             rel_tuples,
         )
+        # Bersihkan baris FOMC Statement & Rate Decision yatim pada tahun jadwal resmi (mis. 2026-11-18/19)
+        fomc_sync_rows = [
+            r
+            for r in deduped_rows
+            if r["event_type_id"] == "evt-FOMC"
+            and r["event_name"] == "FOMC Statement & Rate Decision"
+        ]
+        if len(fomc_sync_rows) >= 8:
+            valid_fomc_ids = [r["id"] for r in fomc_sync_rows]
+            min_fomc_ts = min(r["release_date_utc"] for r in fomc_sync_rows)
+            max_fomc_ts = max(r["release_date_utc"] for r in fomc_sync_rows)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id FROM economic_releases
+                    WHERE event_type_id = 'evt-FOMC'
+                      AND event_name = 'FOMC Statement & Rate Decision'
+                      AND release_date_utc BETWEEN %s AND %s
+                      AND id <> ALL(%s)
+                    """,
+                    (min_fomc_ts, max_fomc_ts, valid_fomc_ids),
+                )
+                orphan_ids = [str(row[0]) for row in cur.fetchall()]
+                if orphan_ids:
+                    cur.execute("DELETE FROM event_reactions WHERE release_id = ANY(%s)", (orphan_ids,))
+                    cur.execute("DELETE FROM economic_releases WHERE id = ANY(%s)", (orphan_ids,))
         rev_count = _execute_multi_values(
             conn,
             "INSERT INTO economic_release_revisions (id, release_id, actual, forecast, previous, source, forecast_source)",
@@ -1076,7 +1147,15 @@ def load_latest_event_forecasts_payload() -> dict[str, Any] | None:
             code = str(r[0]).lower()
             if code not in latest_by_code:
                 latest_by_code[code] = r
-        ordered = sorted(latest_by_code.values(), key=lambda x: x[2])
+        now_dt = datetime.now(timezone.utc)
+        cutoff_dt = now_dt - timedelta(hours=2)
+        all_ordered = sorted(latest_by_code.values(), key=lambda x: x[2])
+        future_ordered = [
+            r
+            for r in all_ordered
+            if (r[2].replace(tzinfo=timezone.utc) if r[2].tzinfo is None else r[2]) >= cutoff_dt
+        ]
+        ordered = future_ordered if future_ordered else all_ordered
         forecasts = [r[5] for r in ordered]
         newest = max(ordered, key=lambda x: x[6])
         return {

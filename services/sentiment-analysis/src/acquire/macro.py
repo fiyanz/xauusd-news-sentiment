@@ -118,9 +118,11 @@ def _load_fred_daily_series(
     return s.sort_index(), status
 
 
-def _resolve_yf_cache_dir(output_path: str, cache_dir: str | Path | None = None) -> Path:
+def _resolve_yf_cache_dir(output_path: str | None, cache_dir: str | Path | None = None) -> Path:
     if cache_dir is not None:
         return Path(cache_dir)
+    if not output_path:
+        return Path(os.environ.get("TMPDIR") or "/tmp") / "xauusd-cache"
     norm = str(output_path).replace("\\", "/")
     if norm.startswith("data/") or "/data/" in norm:
         return Path("data/cache")
@@ -173,7 +175,7 @@ def fetch_and_align_macro_data(
     tickers: dict[str, str] | None = None,
     start_date: str = "2010-01-01",
     end_date: str | None = None,
-    output_path: str = "data/raw/macro/macro_context.csv",
+    output_path: str | None = "data/raw/macro/macro_context.csv",
     lag_days: int = 1,
     fred_daily_series: dict[str, str] | None = None,
     cache_dir: str | Path | None = None,
@@ -191,11 +193,12 @@ def fetch_and_align_macro_data(
         tickers = dict(tickers or {})
         fred_daily_series = dict(fred_daily_series or {})
 
-    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    if output_path:
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     yf_cache_dir = _resolve_yf_cache_dir(output_path, cache_dir=cache_dir)
 
     existing_df: pd.DataFrame | None = None
-    if os.path.exists(output_path):
+    if output_path and os.path.exists(output_path):
         try:
             existing_df = pd.read_csv(output_path)
         except Exception:  # noqa: BLE001
@@ -321,7 +324,8 @@ def fetch_and_align_macro_data(
     df_sliced = df_sliced.reset_index(names=["date"])
     df_sliced["date"] = df_sliced["date"].dt.strftime("%Y-%m-%d %H:%M:%S+00:00")
 
-    df_sliced.to_csv(output_path, index=False)
+    if output_path:
+        df_sliced.to_csv(output_path, index=False)
     try:
         from src.db import upsert_macro_daily_df
 

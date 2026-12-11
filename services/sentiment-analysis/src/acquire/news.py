@@ -158,13 +158,13 @@ def fetch_feed_articles(
 
 
 def acquire_news_sentiment(
-    output_dir: str = "data/raw/news",
+    output_dir: str | None = "data/raw/news",
     output_file: str = "news_sentiment_feed.json",
     feeds: dict[str, str] | None = None,
     max_articles_per_feed: int = 60,
     lookback_days: int = 14,
     calendar_path: str | None = None,
-    corpus_path: str = "data/processed/news_corpus.jsonl",
+    corpus_path: str | None = "data/processed/news_corpus.jsonl",
     seed: int | None = None,  # kept for backwards-compatible signatures; unused
 ) -> list[dict]:
     """Acquire real RSS articles, score them with VADER, and persist.
@@ -173,7 +173,8 @@ def acquire_news_sentiment(
     "feeds": {...}}``. When no feed yields articles the status is ``unavailable``
     and ``articles`` is empty.
     """
-    os.makedirs(output_dir, exist_ok=True)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
     feeds = feeds or DEFAULT_RSS_FEEDS
 
     print("[News] Fetching real RSS feeds (no synthetic articles)...")
@@ -236,28 +237,30 @@ def acquire_news_sentiment(
         "articles": articles,
     }
 
-    out_path = os.path.join(output_dir, output_file)
-    with open(out_path, "w") as f:
-        json.dump(payload, f, indent=2)
+    if output_dir:
+        out_path = os.path.join(output_dir, output_file)
+        with open(out_path, "w") as f:
+            json.dump(payload, f, indent=2)
 
-    print(
-        f"[News] Saved {len(articles)} real articles to {out_path} "
-        f"(status={status}, feeds={len(feed_status)})."
-    )
+        print(
+            f"[News] Saved {len(articles)} real articles to {out_path} "
+            f"(status={status}, feeds={len(feed_status)})."
+        )
 
     # Append to the persistent corpus so history accumulates across runs instead
     # of being reset every 14-day window.
-    try:
-        from src.acquire.corpus import append_articles, corpus_stats
+    if corpus_path:
+        try:
+            from src.acquire.corpus import append_articles, corpus_stats
 
-        added = append_articles(corpus_path, articles)
-        stats = corpus_stats(corpus_path)
-        print(
-            f"[News] Corpus: +{added} artikel baru "
-            f"(total {stats['articles']}, {stats['first']} .. {stats['last']})."
-        )
-    except Exception as exc:  # noqa: BLE001 - corpus is an enhancement, not a blocker
-        print(f"[News] Corpus update dilewati: {type(exc).__name__}: {exc}")
+            added = append_articles(corpus_path, articles)
+            stats = corpus_stats(corpus_path)
+            print(
+                f"[News] Corpus: +{added} artikel baru "
+                f"(total {stats['articles']}, {stats['first']} .. {stats['last']})."
+            )
+        except Exception as exc:  # noqa: BLE001 - corpus is an enhancement, not a blocker
+            print(f"[News] Corpus update dilewati: {type(exc).__name__}: {exc}")
 
     try:
         from src.db import upsert_news_articles

@@ -46,6 +46,11 @@ describe("SentimentPeer (Candidate #3)", () => {
     const syncRes = await peer.triggerSync();
     expect(syncRes).toEqual({ state: "already_running", httpStatus: 409 });
     expect(calls[0]).toContain("http://mock-sentiment:8000/events/archive");
+
+    await peer.triggerSync({ stateless: true });
+    await peer.refreshCalendar({ forceRefresh: true, stateless: true });
+    expect(calls.some((u) => u.endsWith("/stateless/sync"))).toBe(true);
+    expect(calls.some((u) => u.includes("/stateless/calendar/refresh?force_refresh=true"))).toBe(true);
   });
 
   it("adapter in-memory + runSentimentSyncAndWait menyelesaikan polling tanpa I/O nyata", async () => {

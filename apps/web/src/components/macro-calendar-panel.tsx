@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import type { EventForecastBundleResponse } from "@repo/types";
+import { mapCalendarForecastEventCode, type EventForecastBundleResponse } from "@repo/types";
 import { Badge, BentoCard, DockBody, EmptyNote, Footnote, ProvenanceTag } from "./dock-ui";
 
 const BULAN_ID = [
@@ -80,53 +80,105 @@ export default function MacroCalendarPanel({
   onChangeFilter: (f: "all" | "upcoming" | "released") => void;
   eventForecasts: EventForecastBundleResponse | null;
 }) {
+  const [eventCodeFilter, setEventCodeFilter] = React.useState<"all" | "nfp" | "cpi" | "pce" | "fomc">("all");
+  const nowSecUi = Math.floor(Date.now() / 1000);
   const isUpcomingEvent = (e: any) =>
-    e.isFuture === true || e.isSimulated === true || e.actual == null;
+    e.isFuture === true || (e.actual == null && (e.dateUtc ?? 0) >= nowSecUi - 7200);
 
-  const visibleEvents =
+  const baseVisibleEvents =
     calendarFilter === "upcoming"
       ? upcomingEvents
       : calendarFilter === "released"
       ? releasedEvents
       : [...upcomingEvents, ...releasedEvents];
 
+  const visibleEvents =
+    eventCodeFilter === "all"
+      ? baseVisibleEvents
+      : baseVisibleEvents.filter((ev) => {
+          const norm = `${ev.eventCode ?? ""} ${ev.eventName ?? ""}`.toLowerCase();
+          if (eventCodeFilter === "nfp") return norm.includes("nfp") || norm.includes("non-farm");
+          if (eventCodeFilter === "cpi") return norm.includes("cpi");
+          if (eventCodeFilter === "pce") return norm.includes("pce");
+          if (eventCodeFilter === "fomc") return norm.includes("fomc") || norm.includes("rate decision");
+          return true;
+        });
+
   const topTwoUpcoming = upcomingEvents.slice(0, 2);
 
   const matchForecast = (ev: any) => {
-    if (!eventForecasts?.forecasts) return null;
-    const evCodeNorm = String(ev.eventCode || ev.eventName || "").toLowerCase();
+    if (!eventForecasts?.forecasts || !ev?.dateUtc) return null;
+    const mappedCode = mapCalendarForecastEventCode(ev.eventCode, ev.eventName);
+    if (!mappedCode) return null;
     return (
-      eventForecasts.forecasts.find(
-        (fc) =>
-          evCodeNorm === fc.event_code.toLowerCase() ||
-          evCodeNorm.includes(fc.event_code.toLowerCase())
-      ) ?? null
+      eventForecasts.forecasts.find((fc) => {
+        if (fc.event_code.toLowerCase() !== mappedCode) return false;
+        const fcEpoch = Math.floor(Date.parse(fc.release_timestamp_utc) / 1000);
+        return Number.isFinite(fcEpoch) && Math.abs(ev.dateUtc - fcEpoch) <= 48 * 3600;
+      }) ?? null
     );
+  };
+
+  const formatHistoricalPred = (hf: any, eventCode: string) => {
+    if (!hf) return null;
+    const code = String(hf.eventCode || eventCode || "").toLowerCase();
+    if (code === "fomc") {
+      return hf.fomcAction ? String(hf.fomcAction) : hf.predictedP50 != null ? `${hf.predictedP50 >= 0 ? "+" : ""}${Math.round(hf.predictedP50)}bp` : null;
+    }
+    if (code === "nfp") {
+      return hf.predictedP50 != null ? `${hf.predictedP50 >= 0 ? "+" : ""}${Math.round(hf.predictedP50)}K` : null;
+    }
+    return hf.predictedP50 != null ? `${Number(hf.predictedP50).toFixed(2)}%` : null;
   };
 
   return (
     <DockBody className="space-y-3">
       {/* Filter Controls + PostgreSQL Live Status */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-lg border border-ui-border bg-ui-canvas p-0.5 text-[11px]">
-          {[
-            { id: "all", label: `All (${calendarEvents.length})` },
-            { id: "upcoming", label: `Upcoming (${upcomingEvents.length})` },
-            { id: "released", label: `Released (${releasedEvents.length})` },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => onChangeFilter(f.id as any)}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                calendarFilter === f.id
-                  ? "bg-ui-elevated text-ui-ink"
-                  : "text-ui-ink-secondary hover:text-ui-ink"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-ui-border bg-ui-canvas p-0.5 text-[11px]">
+            {[
+              { id: "all", label: `All (${calendarEvents.length})` },
+              { id: "upcoming", label: `Upcoming (${upcomingEvents.length})` },
+              { id: "released", label: `Released (${releasedEvents.length})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => onChangeFilter(f.id as any)}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  calendarFilter === f.id
+                    ? "bg-ui-elevated text-ui-ink"
+                    : "text-ui-ink-secondary hover:text-ui-ink"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex rounded-lg border border-ui-border bg-ui-canvas p-0.5 text-[11px]">
+            {[
+              { id: "all", label: "Semua Event" },
+              { id: "nfp", label: "NFP" },
+              { id: "cpi", label: "CPI" },
+              { id: "pce", label: "Core PCE" },
+              { id: "fomc", label: "FOMC" },
+            ].map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setEventCodeFilter(c.id as any)}
+                className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                  eventCodeFilter === c.id
+                    ? "bg-ui-elevated text-ui-ink"
+                    : "text-ui-ink-secondary hover:text-ui-ink"
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <Badge tone="blue">
@@ -201,10 +253,12 @@ export default function MacroCalendarPanel({
                 <span className="text-right">Status</span>
               </div>
 
-              {visibleEvents.slice(0, 20).map((ev, i) => {
+              {visibleEvents.map((ev, i) => {
                 const pending = isUpcomingEvent(ev);
                 const timeFmt = formatWibAndUtcFromEpoch(ev.dateUtc, ev.dateStr, ev.timeUtcStr);
                 const matchedFc = pending ? matchForecast(ev) : null;
+                const histFc = !pending ? ev.historicalForecast : null;
+                const histLabel = histFc ? formatHistoricalPred(histFc, ev.eventCode) : null;
 
                 return (
                   <div
@@ -262,6 +316,20 @@ export default function MacroCalendarPanel({
                             matchedFc.xau_impact.predicted_release_range_usd ??
                             (matchedFc.xau_impact.predicted_release_range_pips ?? 0) / 10
                           ).toFixed(0)}
+                        </span>
+                      ) : histLabel ? (
+                        <span
+                          title={`Arsip Pra-Rilis (${histFc.source})${
+                            histFc.absError != null ? ` · Error ${Number(histFc.absError).toFixed(3)}` : ""
+                          }`}
+                          className="inline-flex items-center justify-end gap-1 text-ui-ink-secondary"
+                        >
+                          <span>{histLabel}</span>
+                          {histFc.directionHit === true ? (
+                            <span className="text-[10px] text-ui-bull font-semibold">✓</span>
+                          ) : histFc.directionHit === false ? (
+                            <span className="text-[10px] text-ui-bear font-semibold">✗</span>
+                          ) : null}
                         </span>
                       ) : (
                         <span className="text-ui-ink-muted">--</span>

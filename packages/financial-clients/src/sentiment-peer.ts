@@ -57,9 +57,13 @@ export interface SentimentPeerPort {
   ): Promise<SentimentCallResult<Record<string, unknown>>>;
   refreshCalendar(opts?: {
     forceRefresh?: boolean;
+    stateless?: boolean;
     timeoutMs?: number;
   }): Promise<SentimentCallResult<Record<string, unknown>>>;
-  triggerSync(opts?: { timeoutMs?: number }): Promise<{
+  triggerSync(opts?: {
+    stateless?: boolean;
+    timeoutMs?: number;
+  }): Promise<{
     state: "dispatched" | "already_running" | "rejected" | "unreachable";
     httpStatus?: number;
     reason?: string;
@@ -277,20 +281,22 @@ export function createHttpSentimentPeer(
 
     async refreshCalendar(opts) {
       const force = opts?.forceRefresh ?? true;
+      const endpoint = opts?.stateless ? "/stateless/calendar/refresh" : "/calendar/refresh";
       return requestJsonResult(
-        `/calendar/refresh?force_refresh=${force ? "true" : "false"}`,
+        `${endpoint}?force_refresh=${force ? "true" : "false"}`,
         {
           method: "POST",
           headers: buildInternalAuthHeaders(),
         },
         opts?.timeoutMs ?? 30_000,
-        "Gagal menghubungi /calendar/refresh pada sentiment service."
+        `Gagal menghubungi ${endpoint} pada sentiment service.`
       );
     },
 
     async triggerSync(opts) {
+      const endpoint = opts?.stateless ? "/stateless/sync" : "/sync";
       try {
-        const res = await fetchFn(`${getBaseUrl()}/sync`, {
+        const res = await fetchFn(`${getBaseUrl()}${endpoint}`, {
           method: "POST",
           headers: buildInternalAuthHeaders(),
           signal: AbortSignal.timeout(opts?.timeoutMs ?? 10_000),
@@ -458,6 +464,7 @@ export function createInMemorySentimentPeer(
 export async function runSentimentSyncAndWait(
   peer: SentimentPeerPort,
   options: {
+    stateless?: boolean;
     pollIntervalMs?: number;
     timeoutMs?: number;
     sleep?: (ms: number) => Promise<void>;
@@ -470,7 +477,7 @@ export async function runSentimentSyncAndWait(
   const pollMs = options.pollIntervalMs ?? 5000;
   const timeoutMs = options.timeoutMs ?? 20 * 60 * 1000;
 
-  const trigger = await peer.triggerSync({ timeoutMs: 30_000 });
+  const trigger = await peer.triggerSync({ stateless: options.stateless, timeoutMs: 30_000 });
   if (trigger.state === "already_running") {
     log.log("[Worker] Sentiment sync sudah berjalan (409) — menunggu selesai.");
   } else if (trigger.state === "dispatched") {

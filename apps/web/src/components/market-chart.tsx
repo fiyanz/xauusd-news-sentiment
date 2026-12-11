@@ -121,6 +121,26 @@ export interface MarketChartProps {
   onPriceUpdate?: (price: { open: number; high: number; low: number; close: number; change: number }) => void;
 }
 
+function sanitizeChartCandles(rows: CandleItem[], tfSec: number): CandleItem[] {
+  const byBucket = new Map<number, CandleItem>();
+  for (const c of rows) {
+    const rawTs = Number(c.time);
+    if (!Number.isFinite(rawTs)) continue;
+    const alignedTs = tfSec > 0 ? Math.floor(rawTs / tfSec) * tfSec : rawTs;
+    const isExact = tfSec <= 0 || rawTs % tfSec === 0;
+    const existing = byBucket.get(alignedTs);
+    if (!existing || isExact) {
+      byBucket.set(alignedTs, {
+        ...c,
+        time: alignedTs as Time,
+      });
+    }
+  }
+  return Array.from(byBucket.values()).sort(
+    (a, b) => (a.time as number) - (b.time as number)
+  );
+}
+
 function getTimeframeSeconds(tf: string): number {
   switch (tf) {
     case "5m":
@@ -527,14 +547,18 @@ export function MarketChart({
 
           if (res && res.ok) {
             const json = await res.json();
-            olderCandles = (json.data || []).map((c: any) => ({
-              time: c.timestampUtc as Time,
-              open: c.open,
-              high: c.high,
-              low: c.low,
-              close: c.close,
-              volume: c.volume,
-            }));
+            const tfSec = getTimeframeSeconds(timeframe);
+            olderCandles = sanitizeChartCandles(
+              (json.data || []).map((c: any) => ({
+                time: c.timestampUtc as Time,
+                open: c.open,
+                high: c.high,
+                low: c.low,
+                close: c.close,
+                volume: c.volume,
+              })),
+              tfSec
+            );
 
             if (olderCandles.length === 0) {
               hasMoreHistoryRef.current = false;
@@ -549,8 +573,9 @@ export function MarketChart({
                 // default (ini bug "refresh kembali ke default bukan chart
                 // terakhir" — restore view lama memicu prepend lalu reset).
                 const prevRange = chartRef.current?.timeScale().getVisibleLogicalRange() ?? null;
-                const merged = [...freshOlder, ...currentCandlesRef.current].sort(
-                  (a, b) => (a.time as number) - (b.time as number)
+                const merged = sanitizeChartCandles(
+                  [...freshOlder, ...currentCandlesRef.current],
+                  tfSec
                 );
                 currentCandlesRef.current = merged;
                 candleSeries.setData(merged);
@@ -901,25 +926,29 @@ export function MarketChart({
         if (freshList.length === 0) return;
 
         const prevRange = chartRef.current?.timeScale().getVisibleLogicalRange() ?? null;
-        const mapByTs = new Map<number, CandleItem>();
-        for (const bar of currentCandlesRef.current) {
-          mapByTs.set(Number(bar.time), bar);
-        }
-        let added = 0;
-        for (const c of freshList) {
-          if (!mapByTs.has(c.timestampUtc)) added++;
-          mapByTs.set(c.timestampUtc, {
+        const tfSec = getTimeframeSeconds(timeframe);
+        const sanitizedFresh = sanitizeChartCandles(
+          freshList.map((c) => ({
             time: c.timestampUtc as Time,
             open: c.open,
             high: c.high,
             low: c.low,
             close: c.close,
             volume: c.volume,
-          });
-        }
-        const merged = Array.from(mapByTs.values()).sort(
-          (a, b) => (a.time as number) - (b.time as number)
+          })),
+          tfSec
         );
+        const mapByTs = new Map<number, CandleItem>();
+        for (const bar of currentCandlesRef.current) {
+          mapByTs.set(Number(bar.time), bar);
+        }
+        let added = 0;
+        for (const c of sanitizedFresh) {
+          const ts = Number(c.time);
+          if (!mapByTs.has(ts)) added++;
+          mapByTs.set(ts, c);
+        }
+        const merged = sanitizeChartCandles(Array.from(mapByTs.values()), tfSec);
         currentCandlesRef.current = merged;
         candleSeriesRef.current.setData(merged);
         syncVolumePane(merged);
@@ -968,14 +997,18 @@ export function MarketChart({
 
         if (res && res.ok) {
           const json = await res.json();
-          candles = (json.data || []).map((c: any) => ({
-            time: c.timestampUtc as Time,
-            open: c.open,
-            high: c.high,
-            low: c.low,
-            close: c.close,
-            volume: c.volume,
-          }));
+          const tfSec = getTimeframeSeconds(timeframe);
+          candles = sanitizeChartCandles(
+            (json.data || []).map((c: any) => ({
+              time: c.timestampUtc as Time,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+              volume: c.volume,
+            })),
+            tfSec
+          );
 
           // Satu kosakata provenance: kedua route melaporkan langsung
           // deriv-cfd / csv-historical / simulated — tidak ada lagi
@@ -1019,18 +1052,24 @@ export function MarketChart({
 
           // Penanda rilis berita ekonomi berdampak tinggi (CPI, NFP, FOMC, PCE) di bawah candle
           try {
-            let calRes = await fetch("/api/market/calendar?days=90", {
+            let calJson: any = null;
+            const calRes = await fetch("/api/market/calendar?days=90", {
               cache: "no-store",
             }).catch(() => null);
-            if (!calRes || !calRes.ok) {
-              calRes = await fetch("/api/v1/calendar/upcoming").catch(() => null);
+            if (calRes && calRes.ok) {
+              calJson = await calRes.json().catch(() => null);
+            }
+            if (!calJson || calJson.status !== "ok" || !Array.isArray(calJson.events) || calJson.events.length === 0) {
+              const fallbackRes = await fetch("/api/v1/calendar/upcoming", {
+                cache: "no-store",
+              }).catch(() => null);
+              if (fallbackRes && fallbackRes.ok) {
+                calJson = await fallbackRes.json().catch(() => null);
+              }
             }
 
-            if (!isCancelled && calRes && calRes.ok) {
-              const calJson = await calRes.json();
-              calendarEventsRef.current = Array.isArray(calJson.events)
-                ? (calJson.events as CalendarMarkerEvent[])
-                : [];
+            if (!isCancelled && calJson && Array.isArray(calJson.events)) {
+              calendarEventsRef.current = calJson.events as CalendarMarkerEvent[];
               applyMarkers(candles);
             }
           } catch {

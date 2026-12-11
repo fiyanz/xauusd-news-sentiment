@@ -65,7 +65,6 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
   async function refreshCalendarIfPendingRelease(
     releases: EconomicCalendarRaw[]
   ): Promise<{ releases: EconomicCalendarRaw[]; refreshed: boolean }> {
-    if (statelessDbOnly) return { releases, refreshed: false };
     const nowSec = Math.floor(nowMs() / 1000);
     const cutoffSec = nowSec - 14 * 86400;
     const hasPending = releases.some(
@@ -222,11 +221,25 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
         errorLog: cot ? null : "sumber CFTC tidak bisa diakses",
       });
 
-      // 4 & 5. Pipeline ML berat & ingest JSONL hanya berjalan bila bukan mode statelessDbOnly
+      // 4. Sentiment Pipeline Sync lewat SentimentPeerPort (di statelessDbOnly memanggil /stateless/sync ke Cloud DB)
+      const tSent = nowMs();
+      logger.log(
+        statelessDbOnly
+          ? "[Worker] Running In-App Stateless Sync (/stateless/sync -> Cloud DB)..."
+          : "[Worker] Running Macro-Sentiment Pipeline Sync (HTTP)..."
+      );
+      const sentRes = await ports.syncSentimentPipeline();
+      await ports.logCollectionRun({
+        sourceName: "sentiment-service",
+        jobType: "SENTIMENT_SYNC",
+        status: sentRes.status,
+        rowsInserted: sentRes.status === "SUCCESS" ? 1 : 0,
+        executionMs: nowMs() - tSent,
+        errorLog: sentRes.error ?? null,
+      });
+
+      // 5. Ingest corpus JSONL lokal hanya di mode file; mode stateless sudah upsert berita langsung ke DB.
       if (statelessDbOnly) {
-        logger.log(
-          "[Worker] Mode WORKER_STATELESS_DB_ONLY aktif — skip /sync & ingestNewsCorpus file lokal."
-        );
         const nowSec = Math.floor(nowMs() / 1000);
         const upcomingHigh = releases.find(
           (r) => r.impact === "HIGH" && r.dateUtc > nowSec && r.dateUtc - nowSec <= 4 * 3600
@@ -238,20 +251,6 @@ export function createWorkerOrchestrator(ports: WorkerOrchestratorPorts): Worker
           );
         }
       } else {
-        // 4. Sentiment Pipeline Sync lewat SentimentPeerPort
-        const tSent = nowMs();
-        logger.log("[Worker] Running Macro-Sentiment Pipeline Sync (HTTP)...");
-        const sentRes = await ports.syncSentimentPipeline();
-        await ports.logCollectionRun({
-          sourceName: "sentiment-service",
-          jobType: "SENTIMENT_SYNC",
-          status: sentRes.status,
-          rowsInserted: sentRes.status === "SUCCESS" ? 1 : 0,
-          executionMs: nowMs() - tSent,
-          errorLog: sentRes.error ?? null,
-        });
-
-        // 5. Ingest corpus berita + auto-briefing
         const tNews = nowMs();
         try {
           const newsRes = await ports.ingestNewsCorpus();

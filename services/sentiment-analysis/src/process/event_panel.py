@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -302,12 +303,31 @@ def compute_fedwatch_probs_from_delta_bps(delta_bps: float) -> tuple[float, floa
     return (round(p_cut, 4), round(1.0 - p_cut, 4), 0.0)
 
 
-def _load_macro_daily(macro_path: str | Path) -> pd.DataFrame:
-    path = Path(macro_path)
-    if not path.exists():
-        return pd.DataFrame()
-    df = pd.read_csv(path)
-    if df.empty or "date" not in df.columns:
+def _prefer_db_source(path: Path | None) -> bool:
+    """True bila runtime STATELESS_DB_FIRST aktif & PostgreSQL siap, atau path tidak ada di disk."""
+    from src.db import is_db_configured
+
+    if not is_db_configured():
+        return False
+    stateless = os.environ.get("STATELESS_DB_FIRST", "").strip().lower() in ("1", "true", "yes", "on")
+    if stateless:
+        return True
+    return path is None or not path.exists()
+
+
+def _load_macro_daily(macro_path: str | Path | None) -> pd.DataFrame:
+    path = Path(macro_path) if macro_path is not None else None
+    df: pd.DataFrame | None = None
+    if _prefer_db_source(path):
+        try:
+            from src.db import load_macro_daily_df
+
+            df = load_macro_daily_df()
+        except Exception:  # noqa: BLE001
+            df = None
+    if (df is None or df.empty) and path is not None and path.exists():
+        df = pd.read_csv(path)
+    if df is None or df.empty or "date" not in df.columns:
         return pd.DataFrame()
     df["macro_date"] = pd.to_datetime(df["date"], utc=True, errors="coerce").dt.normalize()
     df = df.dropna(subset=["macro_date"]).sort_values("macro_date").drop_duplicates("macro_date")
@@ -349,11 +369,13 @@ def _load_macro_daily(macro_path: str | Path) -> pd.DataFrame:
 
 
 def _resolve_monthly_macro_path(
-    macro_path: str | Path,
+    macro_path: str | Path | None,
     monthly_macro_path: str | Path | None,
 ) -> Path | None:
     if monthly_macro_path is not None:
         return Path(monthly_macro_path)
+    if macro_path is None:
+        return None
     p = Path(macro_path)
     if p.name == "macro_context.csv":
         candidate = p.with_name("macro_monthly_indicators.csv")
@@ -363,10 +385,17 @@ def _resolve_monthly_macro_path(
 
 
 def _load_monthly_macro_indicators(monthly_path: Path | None) -> pd.DataFrame:
-    if monthly_path is None or not monthly_path.exists():
-        return pd.DataFrame()
-    df = pd.read_csv(monthly_path)
-    if df.empty or "series_id" not in df.columns or "available_utc" not in df.columns:
+    df: pd.DataFrame | None = None
+    if _prefer_db_source(monthly_path):
+        try:
+            from src.db import load_macro_monthly_df
+
+            df = load_macro_monthly_df()
+        except Exception:  # noqa: BLE001
+            df = None
+    if (df is None or df.empty) and monthly_path is not None and monthly_path.exists():
+        df = pd.read_csv(monthly_path)
+    if df is None or df.empty or "series_id" not in df.columns or "available_utc" not in df.columns:
         return pd.DataFrame()
     df["available_ts"] = pd.to_datetime(df["available_utc"], utc=True, errors="coerce")
     for col in ("value", "mom_pct", "yoy_pct", "delta_1m", "delta_3m"):
@@ -376,12 +405,19 @@ def _load_monthly_macro_indicators(monthly_path: Path | None) -> pd.DataFrame:
     return df.dropna(subset=["available_ts"]).sort_values("available_ts").reset_index(drop=True)
 
 
-def _load_price_h1(price_path: str | Path) -> pd.DataFrame:
-    path = Path(price_path)
-    if not path.exists():
-        return pd.DataFrame()
-    df = pd.read_csv(path)
-    if df.empty or "time" not in df.columns:
+def _load_price_h1(price_path: str | Path | None) -> pd.DataFrame:
+    path = Path(price_path) if price_path is not None else None
+    df: pd.DataFrame | None = None
+    if _prefer_db_source(path):
+        try:
+            from src.db import load_price_candles_df
+
+            df = load_price_candles_df("1h")
+        except Exception:  # noqa: BLE001
+            df = None
+    if (df is None or df.empty) and path is not None and path.exists():
+        df = pd.read_csv(path)
+    if df is None or df.empty or "time" not in df.columns:
         return pd.DataFrame()
     df["bar_ts"] = pd.to_datetime(df["time"], utc=True, errors="coerce")
     df = df.dropna(subset=["bar_ts"]).sort_values("bar_ts").drop_duplicates("bar_ts").reset_index(drop=True)
@@ -390,28 +426,39 @@ def _load_price_h1(price_path: str | Path) -> pd.DataFrame:
     return df
 
 
-def _load_news_corpus(news_path: str | Path) -> pd.DataFrame:
-    path = Path(news_path)
-    if not path.exists():
-        return pd.DataFrame()
+def _load_news_corpus(news_path: str | Path | None) -> pd.DataFrame:
+    path = Path(news_path) if news_path is not None else None
     rows: list[dict[str, Any]] = []
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+    if _prefer_db_source(path):
+        try:
+            from src.db import load_news_articles_records
+
+            db_records = load_news_articles_records() or []
+            for obj in db_records:
                 ts = obj.get("time_published_utc")
-                score = obj.get("overall_sentiment_score")
-                if ts is None:
-                    continue
-                rows.append({"news_ts": ts, "sentiment": score if score is not None else 0.0})
-    except OSError:
-        return pd.DataFrame()
+                score = obj.get("overall_sentiment_score", obj.get("sentiment_score"))
+                if ts is not None:
+                    rows.append({"news_ts": ts, "sentiment": score if score is not None else 0.0})
+        except Exception:  # noqa: BLE001
+            rows = []
+    if not rows and path is not None and path.exists():
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    ts = obj.get("time_published_utc")
+                    score = obj.get("overall_sentiment_score")
+                    if ts is None:
+                        continue
+                    rows.append({"news_ts": ts, "sentiment": score if score is not None else 0.0})
+        except OSError:
+            return pd.DataFrame()
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
@@ -832,20 +879,34 @@ def _attach_xau_release_targets(panel: pd.DataFrame, price_df: pd.DataFrame) -> 
     return out
 
 
+def _load_calendar_frame(calendar_path: str | Path | None) -> pd.DataFrame:
+    cal_file = Path(calendar_path) if calendar_path is not None else None
+    raw_cal: pd.DataFrame | None = None
+    if _prefer_db_source(cal_file):
+        try:
+            from src.db import load_economic_calendar_df
+
+            raw_cal = load_economic_calendar_df()
+        except Exception:  # noqa: BLE001
+            raw_cal = None
+    if raw_cal is None or raw_cal.empty:
+        if cal_file is None or not cal_file.exists():
+            raise FileNotFoundError(f"Kalender tidak ditemukan di DB maupun di {cal_file}")
+        raw_cal = pd.read_csv(cal_file)
+    return raw_cal
+
+
 def build_event_panel(
-    calendar_path: str | Path = "data/raw/calendar/economic_calendar_enriched.csv",
-    macro_path: str | Path = "data/raw/macro/macro_context.csv",
-    price_path: str | Path = "data/raw/price/xauusd_h1_complete.csv",
-    news_path: str | Path = "data/processed/news_corpus.jsonl",
+    calendar_path: str | Path | None = "data/raw/calendar/economic_calendar_enriched.csv",
+    macro_path: str | Path | None = "data/raw/macro/macro_context.csv",
+    price_path: str | Path | None = "data/raw/price/xauusd_h1_complete.csv",
+    news_path: str | Path | None = "data/processed/news_corpus.jsonl",
     now_utc: datetime | None = None,
     monthly_macro_path: str | Path | None = None,
+    calendar_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Bangun panel event historis + event mendatang yang bebas look-ahead."""
-    cal_file = Path(calendar_path)
-    if not cal_file.exists():
-        raise FileNotFoundError(f"Kalender tidak ditemukan: {cal_file}")
-
-    raw_cal = pd.read_csv(cal_file)
+    """Bangun panel event historis + event mendatang langsung dari DB atau CSV."""
+    raw_cal = calendar_df.copy() if calendar_df is not None else _load_calendar_frame(calendar_path)
     raw_cal["event_code"] = raw_cal["event_name"].map(map_event_code)
     raw_cal = raw_cal[raw_cal["event_code"].notna()].copy()
     raw_cal["release_ts"] = pd.to_datetime(raw_cal["timestamp_utc"], utc=True, errors="coerce")
@@ -962,8 +1023,8 @@ def _build_daily_frame_from_loaded(price_df: pd.DataFrame, macro_df: pd.DataFram
 
 
 def build_daily_market_macro_frame(
-    price_path: str | Path = "data/raw/price/xauusd_h1_complete.csv",
-    macro_path: str | Path = "data/raw/macro/macro_context.csv",
+    price_path: str | Path | None = "data/raw/price/xauusd_h1_complete.csv",
+    macro_path: str | Path | None = "data/raw/macro/macro_context.csv",
 ) -> pd.DataFrame:
     """Bangun deret harian XAU/USD + makro untuk encoder sequence PyTorch."""
     return _build_daily_frame_from_loaded(_load_price_h1(price_path), _load_macro_daily(macro_path))

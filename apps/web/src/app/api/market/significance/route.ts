@@ -6,7 +6,7 @@ import { apiBaseUrl, sentimentDataPath } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
 
-const API_TIMEOUT_MS = 3000;
+const API_TIMEOUT_MS = 14_000;
 const DISCLAIMER = "FR-10: Research Analytics Only • Non-Advisory";
 
 function findSignificanceFile(): string | null {

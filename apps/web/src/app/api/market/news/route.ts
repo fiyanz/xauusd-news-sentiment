@@ -6,7 +6,7 @@ import { apiBaseUrl, sentimentDataPath } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
 
-const API_TIMEOUT_MS = 4000;
+const API_TIMEOUT_MS = 12_000;
 const DISCLAIMER = "FR-10: Research Analytics Only • Non-Advisory";
 const TAIL_BYTES = 512 * 1024;
 

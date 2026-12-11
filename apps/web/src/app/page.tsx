@@ -160,6 +160,8 @@ export default function MarketTradingTerminal() {
   const [selectedEventCode, setSelectedEventCode] = useState<
     "cpi" | "nfp" | "fomc" | "pce"
   >("fomc");
+  const selectedEventCodeRef = useRef(selectedEventCode);
+  selectedEventCodeRef.current = selectedEventCode;
   const [forecastEventCode, setForecastEventCode] = useState<string>("");
   const userPickedEventRef = useRef(false);
   const [eventStudyData, setEventStudyData] = useState<any>(null);
@@ -279,6 +281,25 @@ export default function MarketTradingTerminal() {
       } catch {}
       return next;
     });
+  }, []);
+
+  const fetchEventStudy = useCallback(async (code: string) => {
+    try {
+      let res = await fetch(`/api/market/event-study?code=${encodeURIComponent(code)}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        res = await fetch(`/api/v1/analytics/event-study/${encodeURIComponent(code)}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(6_000),
+        }).catch(() => null);
+      }
+      if (res && res.ok) {
+        const json = await res.json();
+        setEventStudyData(json.status === "unavailable" ? null : json);
+      }
+    } catch {}
   }, []);
 
   const handleDownloadFile = (filename: string, content: string, mimeType: string) => {
@@ -427,30 +448,47 @@ export default function MarketTradingTerminal() {
         };
 
         const fetchCalendar = async () => {
-          let calRes = await fetch("/api/market/calendar?days=90", {
+          let calData: any = null;
+          const calRes = await fetch("/api/market/calendar?days=90", {
             cache: "no-store",
           }).catch(() => null);
-          if (!calRes || !calRes.ok) {
-            calRes = await fetch("/api/v1/calendar/upcoming", {
-              signal: AbortSignal.timeout(6000),
-            }).catch(() => null);
-          }
           if (calRes && calRes.ok) {
-            const c = await calRes.json();
-            const evs = c.events || [];
+            calData = await calRes.json().catch(() => null);
+          }
+          if (!calData || calData.status !== "ok" || !Array.isArray(calData.events) || calData.events.length === 0) {
+            const fallbackRes = await fetch("/api/v1/calendar/upcoming", {
+              cache: "no-store",
+              signal: AbortSignal.timeout(8000),
+            }).catch(() => null);
+            if (fallbackRes && fallbackRes.ok) {
+              calData = await fallbackRes.json().catch(() => null);
+            }
+          }
+          if (calData && Array.isArray(calData.events) && calData.events.length > 0) {
+            const evs = calData.events;
             setCalendarEvents(evs);
-            if (!userPickedEventRef.current && Array.isArray(evs) && evs.length > 0) {
+            if (!userPickedEventRef.current) {
               const validCodes = new Set(["cpi", "nfp", "fomc", "pce"]);
+              const nowSecSel = Math.floor(Date.now() / 1000);
+              const recentReleased = evs
+                .filter(
+                  (e: any) =>
+                    validCodes.has(String(e.eventCode || "").toLowerCase()) &&
+                    (e.dateUtc ?? 0) <= nowSecSel &&
+                    (e.dateUtc ?? 0) >= nowSecSel - 36 * 3600
+                )
+                .sort((a: any, b: any) => (b.dateUtc ?? 0) - (a.dateUtc ?? 0))[0];
               const nextUpcoming = evs
                 .filter(
                   (e: any) =>
-                    (e.isFuture === true || e.actual == null) &&
+                    (e.isFuture === true || (e.actual == null && (e.dateUtc ?? 0) >= nowSecSel - 7200)) &&
                     validCodes.has(String(e.eventCode || "").toLowerCase())
                 )
                 .sort((a: any, b: any) => (a.dateUtc ?? 0) - (b.dateUtc ?? 0))[0];
-              if (nextUpcoming) {
+              const autoTarget = recentReleased ?? nextUpcoming;
+              if (autoTarget) {
                 setSelectedEventCode(
-                  String(nextUpcoming.eventCode).toLowerCase() as "cpi" | "nfp" | "fomc" | "pce"
+                  String(autoTarget.eventCode).toLowerCase() as "cpi" | "nfp" | "fomc" | "pce"
                 );
               }
             }
@@ -534,6 +572,7 @@ export default function MarketTradingTerminal() {
           fetchDigest(),
           fetchForecasts(),
           fetchTrades(),
+          fetchEventStudy(selectedEventCodeRef.current),
         ]);
       } catch {
         // Quiet network retry
@@ -549,27 +588,11 @@ export default function MarketTradingTerminal() {
       feedController.stop();
       clearInterval(interval);
     };
-  }, []);
+  }, [fetchEventStudy]);
 
   useEffect(() => {
-    async function loadEventStudy() {
-      try {
-        let res = await fetch(
-          `/api/market/event-study?code=${selectedEventCode}`
-        ).catch(() => null);
-        if (!res || !res.ok) {
-          res = await fetch(`/api/v1/analytics/event-study/${selectedEventCode}`, {
-            signal: AbortSignal.timeout(4000),
-          }).catch(() => null);
-        }
-        if (res && res.ok) {
-          const json = await res.json();
-          setEventStudyData(json.status === "unavailable" ? null : json);
-        }
-      } catch {}
-    }
-    void loadEventStudy();
-  }, [selectedEventCode]);
+    void fetchEventStudy(selectedEventCode);
+  }, [selectedEventCode, fetchEventStudy]);
 
   useEffect(() => {
     const onResize = () => {
@@ -797,8 +820,9 @@ export default function MarketTradingTerminal() {
     { id: "belajar", full: "Guide", short: "Guide" },
   ];
 
+  const nowSecUi = Math.floor(Date.now() / 1000);
   const isUpcomingEvent = (e: any) =>
-    e.isFuture === true || e.isSimulated === true || e.actual == null;
+    e.isFuture === true || (e.actual == null && (e.dateUtc ?? 0) >= nowSecUi - 7200);
 
   const upcomingEvents = [...calendarEvents]
     .filter(isUpcomingEvent)
@@ -826,8 +850,8 @@ export default function MarketTradingTerminal() {
         ...item,
         nextDateUtc: nextEv?.dateUtc ?? Number.MAX_SAFE_INTEGER,
         nextDateLabel: nextEv
-          ? `${String(new Date(nextEv.dateUtc * 1000).getUTCDate()).padStart(2, "0")} ${
-              BULAN_ID[new Date(nextEv.dateUtc * 1000).getUTCMonth()] ?? ""
+          ? `${String(new Date((nextEv.dateUtc + 7 * 3600) * 1000).getUTCDate()).padStart(2, "0")} ${
+              BULAN_ID[new Date((nextEv.dateUtc + 7 * 3600) * 1000).getUTCMonth()] ?? ""
             }`
           : null,
         lastDateUtc: lastEv?.dateUtc ?? 0,
