@@ -57,6 +57,45 @@ export interface LlmCompletionRequest {
   signal?: AbortSignal;
 }
 
+export type DecisionQuestionSpec =
+  | {
+      type: "noul";
+      instructions: string;
+      criteria?: string | { true: string; false: string };
+    }
+  | {
+      type: "choice";
+      instructions: string;
+      criteria: Record<string, string>;
+      candidates?: string[];
+    }
+  | {
+      type: "score";
+      instructions: string;
+      criteria: string[];
+    };
+
+export interface DecisionsApiRequest {
+  state: string | Record<string, unknown> | unknown[];
+  questions: Record<string, DecisionQuestionSpec>;
+  signal?: AbortSignal;
+}
+
+export interface DecisionQuestionAnswer {
+  type?: string;
+  noul?: number;
+  choice?: string;
+  score?: number;
+  probabilities?: Record<string, number>;
+}
+
+export interface DecisionsApiResult {
+  status: "ok" | "unavailable" | "error";
+  model: string;
+  answers: Record<string, DecisionQuestionAnswer>;
+  reason?: string;
+}
+
 export interface LlmCompletionResult {
   status: "ok" | "unavailable" | "error";
   content: string;
@@ -189,6 +228,37 @@ export function maskSecret(secret: string): string | null {
   if (!trimmed) return null;
   if (trimmed.length <= 8) return "****";
   return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`;
+}
+
+export function isDecisionsApiModel(model: string, baseUrl = ""): boolean {
+  const m = model.trim().toLowerCase();
+  const u = baseUrl.trim().toLowerCase();
+  return (
+    m.includes("lingdt-decision") ||
+    u.endsWith("/decisions") ||
+    u.includes("/api/alpha")
+  );
+}
+
+export function resolveDecisionsEndpointUrl(baseUrl: string): string {
+  const clean = baseUrl.trim().replace(/\/+$/, "");
+  if (!clean) return "https://openrouter.ai/api/alpha/decisions";
+  if (clean.endsWith("/decisions")) return clean;
+  if (clean.endsWith("/api/alpha") || clean.endsWith("/alpha")) return `${clean}/decisions`;
+  try {
+    const parsed = new URL(clean);
+    const trimmedPath = parsed.pathname.replace(/\/+$/, "");
+    if (trimmedPath.endsWith("/v1")) {
+      parsed.pathname = `${trimmedPath.slice(0, -3)}/alpha/decisions`;
+    } else if (trimmedPath === "" || trimmedPath === "/") {
+      parsed.pathname = "/api/alpha/decisions";
+    } else {
+      parsed.pathname = `${trimmedPath}/alpha/decisions`;
+    }
+    return parsed.toString();
+  } catch {
+    return `${clean}/alpha/decisions`;
+  }
 }
 
 export function isLocalLlmEndpoint(baseUrl: string): boolean {
@@ -440,31 +510,31 @@ export class OpenAICompatibleClient {
     return isLlmConfigured(this.config);
   }
 
-  async completeChat(request: LlmCompletionRequest): Promise<LlmCompletionResult> {
-    if (!this.isConfigured()) {
-      const missingVarHint =
-        this.config.role === "decision"
-          ? "DECISION_LLM_API_KEY / OPENROUTER_API_KEY belum dikonfigurasi di .env (EV Engine deterministik tetap aktif)."
-          : "LLM_CHAT_API_KEY / LLM_API_KEY belum dikonfigurasi di .env (deterministic EV Decision Engine tetap aktif).";
-      return {
-        status: "unavailable",
-        content: "",
-        toolCalls: [],
-        finishReason: null,
-        model: this.config.model,
-        reason: missingVarHint,
-      };
-    }
+  private missingKeyHint(): string {
+    return this.config.role === "decision"
+      ? "DECISION_LLM_API_KEY / OPENROUTER_API_KEY belum dikonfigurasi di .env (EV Engine deterministik tetap aktif)."
+      : "LLM_CHAT_API_KEY / LLM_API_KEY belum dikonfigurasi di .env (deterministic EV Decision Engine tetap aktif).";
+  }
 
-    const wantStream = request.stream ?? Boolean(request.onToken);
+  private async postUpstream(
+    url: string,
+    bodyPayload: Record<string, unknown>,
+    externalSignal?: AbortSignal
+  ): Promise<
+    | { ok: true; response: Response; cleanup: () => void }
+    | { ok: false; reason: string }
+  > {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
-
     const onExternalAbort = () => controller.abort();
-    if (request.signal) {
-      if (request.signal.aborted) controller.abort();
-      else request.signal.addEventListener("abort", onExternalAbort, { once: true });
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     }
+    const cleanup = () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    };
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -474,6 +544,42 @@ export class OpenAICompatibleClient {
       headers.Authorization = `Bearer ${this.config.apiKey}`;
     }
 
+    try {
+      const response = await this.fetchImpl(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const errText = (await response.text().catch(() => "")).slice(0, 400);
+        cleanup();
+        return {
+          ok: false,
+          reason: `LLM upstream HTTP ${response.status}: ${errText || response.statusText}`,
+        };
+      }
+      return { ok: true, response, cleanup };
+    } catch (error) {
+      cleanup();
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, reason: `Gagal menghubungi LLM upstream: ${message}` };
+    }
+  }
+
+  async completeChat(request: LlmCompletionRequest): Promise<LlmCompletionResult> {
+    if (!this.isConfigured()) {
+      return {
+        status: "unavailable",
+        content: "",
+        toolCalls: [],
+        finishReason: null,
+        model: this.config.model,
+        reason: this.missingKeyHint(),
+      };
+    }
+
+    const wantStream = request.stream ?? Boolean(request.onToken);
     const bodyPayload: Record<string, unknown> = {
       model: this.config.model,
       messages: request.messages,
@@ -487,32 +593,29 @@ export class OpenAICompatibleClient {
       bodyPayload.tool_choice = "auto";
     }
 
+    const req = await this.postUpstream(
+      `${this.config.baseUrl}/chat/completions`,
+      bodyPayload,
+      request.signal
+    );
+    if (!req.ok) {
+      return {
+        status: "error",
+        content: "",
+        toolCalls: [],
+        finishReason: null,
+        model: this.config.model,
+        reason: req.reason,
+      };
+    }
+
     try {
-      const response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(bodyPayload),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        const errText = (await response.text().catch(() => "")).slice(0, 400);
-        return {
-          status: "error",
-          content: "",
-          toolCalls: [],
-          finishReason: null,
-          model: this.config.model,
-          reason: `LLM upstream HTTP ${response.status}: ${errText || response.statusText}`,
-        };
+      const contentType = req.response.headers.get("content-type") || "";
+      if (req.response.body && contentType.includes("text/event-stream")) {
+        return await consumeSseStream(req.response.body, this.config.model, request.onToken);
       }
 
-      const contentType = response.headers.get("content-type") || "";
-      if (response.body && contentType.includes("text/event-stream")) {
-        return await consumeSseStream(response.body, this.config.model, request.onToken);
-      }
-
-      const rawText = await response.text();
+      const rawText = await req.response.text();
       const cleanedText = rawText.replace(/\s*data:\s*\[DONE\]\s*$/i, "").trim();
       const json = JSON.parse(cleanedText) as RawNonStreamResponse;
       const parsed = parseJsonCompletion(json, this.config.model);
@@ -531,8 +634,78 @@ export class OpenAICompatibleClient {
         reason: `Gagal menghubungi LLM upstream: ${message}`,
       };
     } finally {
-      clearTimeout(timer);
-      request.signal?.removeEventListener("abort", onExternalAbort);
+      req.cleanup();
+    }
+  }
+
+  async completeDecision(request: DecisionsApiRequest): Promise<DecisionsApiResult> {
+    if (!this.isConfigured()) {
+      return {
+        status: "unavailable",
+        model: this.config.model,
+        answers: {},
+        reason: this.missingKeyHint(),
+      };
+    }
+
+    const endpoint = resolveDecisionsEndpointUrl(this.config.baseUrl);
+    const statePayload =
+      typeof request.state === "string" ? request.state : JSON.stringify(request.state);
+    const req = await this.postUpstream(
+      endpoint,
+      {
+        model: this.config.model,
+        state: statePayload,
+        questions: request.questions,
+      },
+      request.signal
+    );
+    if (!req.ok) {
+      return {
+        status: "error",
+        model: this.config.model,
+        answers: {},
+        reason: req.reason,
+      };
+    }
+
+    try {
+      const json = (await req.response.json()) as {
+        model?: string;
+        answers?: Record<string, DecisionQuestionAnswer>;
+        error?: { message?: string };
+      };
+      if (json?.error?.message) {
+        return {
+          status: "error",
+          model: json.model || this.config.model,
+          answers: {},
+          reason: json.error.message,
+        };
+      }
+      if (!json?.answers || typeof json.answers !== "object") {
+        return {
+          status: "error",
+          model: json?.model || this.config.model,
+          answers: {},
+          reason: "Respons Decisions API tidak menyertakan objek 'answers' yang valid.",
+        };
+      }
+      return {
+        status: "ok",
+        model: json.model || this.config.model,
+        answers: json.answers,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        status: "error",
+        model: this.config.model,
+        answers: {},
+        reason: `Gagal mem-parse respons Decisions API: ${message}`,
+      };
+    } finally {
+      req.cleanup();
     }
   }
 
@@ -544,6 +717,28 @@ export class OpenAICompatibleClient {
     reason?: string;
   }> {
     const started = Date.now();
+    if (isDecisionsApiModel(this.config.model, this.config.baseUrl)) {
+      const res = await this.completeDecision({
+        state: JSON.stringify({ probe: "healthcheck", symbol: "XAUUSD" }),
+        questions: {
+          ready: {
+            type: "noul",
+            instructions: "Is this JSON probe payload valid and readable?",
+            criteria: {
+              true: "Valid JSON healthcheck payload",
+              false: "Malformed or unreadable payload",
+            },
+          },
+        },
+      });
+      return {
+        status: res.status,
+        model: this.config.model,
+        baseUrl: resolveDecisionsEndpointUrl(this.config.baseUrl),
+        latencyMs: Date.now() - started,
+        ...(res.reason ? { reason: res.reason } : {}),
+      };
+    }
     const res = await this.completeChat({
       messages: [{ role: "user", content: "Balas singkat: OK" }],
       maxTokens: 128,

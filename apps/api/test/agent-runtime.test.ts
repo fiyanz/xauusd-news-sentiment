@@ -4,9 +4,11 @@ import { DerivTradingClient, FinancialClient, type DerivTradingTransport } from 
 import { COMPLIANCE_DISCLAIMER_FR10, type EVDecisionReport } from "@repo/types";
 import {
   extractXmlToolCalls,
+  isDecisionsApiModel,
   isLlmConfigured,
   OpenAICompatibleClient,
   readProviderConfig,
+  resolveDecisionsEndpointUrl,
 } from "../src/agent/llm-client.js";
 import {
   evaluateDecisionWithAiModel,
@@ -557,6 +559,86 @@ describe("Split Providers (Chat OpenAI-Compatible & Decision OpenRouter)", () =>
     expect(aiRes.provider).toBe("openrouter");
     expect(aiRes.effectiveBias).toBe("BULLISH");
     expect(aiRes.review?.recommendedStakePctOfMax).toBe(60);
+  });
+
+  it("menggunakan OpenRouter Decisions API JSON state/questions untuk model antdigital/lingdt-decision-fast-1.0", async () => {
+    expect(isDecisionsApiModel("antdigital/lingdt-decision-fast-1.0:free", "https://openrouter.ai/api/v1")).toBe(true);
+    expect(isDecisionsApiModel("deepseek/deepseek-r1", "https://openrouter.ai/api/v1")).toBe(false);
+    expect(resolveDecisionsEndpointUrl("https://openrouter.ai/api/v1")).toBe(
+      "https://openrouter.ai/api/alpha/decisions"
+    );
+    expect(resolveDecisionsEndpointUrl("https://openrouter.ai/api/alpha")).toBe(
+      "https://openrouter.ai/api/alpha/decisions"
+    );
+
+    const capturedRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fakeLingdtClient = new OpenAICompatibleClient(
+      {
+        role: "decision",
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: "sk-or-test",
+        model: "antdigital/lingdt-decision-fast-1.0:free",
+        timeoutMs: 10000,
+      },
+      async (input, init) => {
+        const body = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>;
+        capturedRequests.push({ url: String(input), body });
+        const questions = (body.questions ?? {}) as Record<string, unknown>;
+        if ("ready" in questions) {
+          return new Response(
+            JSON.stringify({
+              id: "dec-probe",
+              model: "antdigital/lingdt-decision-fast-1.0:free",
+              answers: { ready: { type: "noul", noul: 0.97, probabilities: { true: 0.97, false: 0.03 } } },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            id: "dec-eval",
+            model: "antdigital/lingdt-decision-fast-1.0:free",
+            answers: {
+              action: {
+                type: "choice",
+                choice: "VETO",
+                probabilities: {
+                  APPROVE_BULLISH: 0.05,
+                  APPROVE_BEARISH: 0.02,
+                  HOLD_WAIT: 0.15,
+                  VETO: 0.78,
+                },
+              },
+              agree_with_ev: { type: "noul", noul: 0.18, probabilities: { true: 0.18, false: 0.82 } },
+              recommended_stake_tier: { type: "score", score: 0.4, probabilities: { "0": 0.75, "1": 0.15 } },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    );
+
+    const probe = await fakeLingdtClient.testConnection();
+    expect(probe.status).toBe("ok");
+    expect(probe.baseUrl).toBe("https://openrouter.ai/api/alpha/decisions");
+    expect(capturedRequests[0]?.url).toBe("https://openrouter.ai/api/alpha/decisions");
+    expect(typeof capturedRequests[0]?.body.state).toBe("string");
+    expect(capturedRequests[0]?.body.questions).toHaveProperty("ready");
+
+    const aiRes = await evaluateDecisionWithAiModel({
+      report: makeFakeEvReport({ bias: "BULLISH" }),
+      client: fakeLingdtClient,
+    });
+    expect(aiRes.status).toBe("ok");
+    expect(aiRes.baseUrl).toBe("https://openrouter.ai/api/alpha/decisions");
+    expect(aiRes.review?.action).toBe("VETO");
+    expect(aiRes.effectiveBias).toBe("WAIT");
+    expect(aiRes.review?.agreeWithEv).toBe(false);
+    expect(aiRes.review?.recommendedStakePctOfMax).toBe(0);
+    expect(capturedRequests[1]?.body).toHaveProperty("state");
+    expect(capturedRequests[1]?.body.questions).toHaveProperty("action");
+    expect(capturedRequests[1]?.body.questions).toHaveProperty("agree_with_ev");
+    expect(capturedRequests[1]?.body.questions).toHaveProperty("recommended_stake_tier");
   });
 });
 
